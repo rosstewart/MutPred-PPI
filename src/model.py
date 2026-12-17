@@ -37,7 +37,8 @@ class GAT_mut_processor(nn.Module):
     """
 
     def __init__(self, input_dim: int, hidden_dim: int = 64, output_dim: int = 1,
-                 num_heads: int = 4, mutation_diff_dim: int = 1024):
+                 num_heads: int = 4, mutation_diff_dim: int = 1024,
+                 num_gat_layers: int = 2):
         super().__init__()
         self.mutation_diff_processor = nn.Sequential(
             nn.Linear(mutation_diff_dim, 128),
@@ -45,8 +46,24 @@ class GAT_mut_processor(nn.Module):
             nn.Dropout(0.1),
             nn.Linear(128, 32),
         )
-        self.complex_gat1 = GATConv(input_dim, hidden_dim, heads=num_heads, concat=True)
-        self.complex_gat2 = GATConv(hidden_dim * num_heads, hidden_dim // 2, heads=1, concat=False)
+        # num_gat_layers is an INTERNAL ablation knob. At its default of 2 the
+        # construction below is layer-for-layer the published one, so the
+        # released checkpoints still load byte-identically; `complex_gat2` only
+        # becomes None when a caller explicitly asks for 1 layer.
+        #
+        # With 1 layer the single GATConv must emit what the head expects
+        # (hidden_dim // 2), so heads are averaged rather than concatenated. The
+        # receptive field then shrinks from 2 hops to 1 -- which is the point of
+        # the ablation, since forward() reads only the mutated node.
+        self.num_gat_layers = num_gat_layers
+        if num_gat_layers == 2:
+            self.complex_gat1 = GATConv(input_dim, hidden_dim, heads=num_heads, concat=True)
+            self.complex_gat2 = GATConv(hidden_dim * num_heads, hidden_dim // 2, heads=1, concat=False)
+        elif num_gat_layers == 1:
+            self.complex_gat1 = GATConv(input_dim, hidden_dim // 2, heads=num_heads, concat=False)
+            self.complex_gat2 = None
+        else:
+            raise ValueError(f"num_gat_layers must be 1 or 2, got {num_gat_layers}")
         self.binding_predictor = nn.Sequential(
             nn.Linear(hidden_dim // 2 + 32, 16),
             nn.ReLU(),
@@ -61,7 +78,8 @@ class GAT_mut_processor(nn.Module):
             mutation_site_diff = mutation_site_diff.unsqueeze(0)
         processed_mut_diff = self.mutation_diff_processor(mutation_site_diff)
         h = torch.relu(self.complex_gat1(x, edge_index))
-        h = torch.relu(self.complex_gat2(h, edge_index))
+        if self.complex_gat2 is not None:
+            h = torch.relu(self.complex_gat2(h, edge_index))
         if torch.is_tensor(mutation_idx) and mutation_idx.dim() > 0:
             features_at_mutation = h[mutation_idx]          # batched: (B, F)
         else:
@@ -224,6 +242,8 @@ def apply_freeze_strategy(model, ablation: str):
             p.requires_grad = False
         for group in (model.mutation_diff_processor[-1], model.binding_predictor,
                       model.complex_gat1, model.complex_gat2):
+            if group is None:      # 1-layer ablation has no complex_gat2
+                continue
             for p in group.parameters():
                 p.requires_grad = True
     elif ablation == "freeze_mut_processor":
@@ -233,6 +253,8 @@ def apply_freeze_strategy(model, ablation: str):
         for p in model.parameters():
             p.requires_grad = False
         for group in (model.binding_predictor, model.complex_gat1, model.complex_gat2):
+            if group is None:      # 1-layer ablation has no complex_gat2
+                continue
             for p in group.parameters():
                 p.requires_grad = True
     elif ablation == "freeze_gat":

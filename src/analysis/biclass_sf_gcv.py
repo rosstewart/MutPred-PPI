@@ -294,7 +294,15 @@ def filter_baseline_predictions(dataset: str, biclass_pairs: set[tuple[str, str]
     return baseline_results
 
 
-def main() -> None:
+def main(argv=None) -> None:
+    global OUT_DIR
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--outdir", default=None,
+                    help=f"figure and table output (default: {OUT_DIR})")
+    args = ap.parse_args(argv)
+    if args.outdir:
+        OUT_DIR = Path(args.outdir)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     print("Loading biclass pairs from the canonical row table...", flush=True)

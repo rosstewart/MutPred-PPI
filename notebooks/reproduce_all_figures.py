@@ -35,7 +35,7 @@
 # ProtVar (see the structure step below).
 #
 # **Not reproducible here, by design:**
-# Fig 4, S3, S6 and Table 1 need unpublished VarChAMP data, present only in
+# Fig 2, S3, S6 and Table 1 need unpublished VarChAMP data, present only in
 # `datasets/training_eval/varchamp_all_mapped090826_rows.csv.gz` and the pooled
 # `sahni_fragoza_varchamp_all_...` tables; those steps detect its absence and
 # skip with a clear message rather than failing. S2 is the Sahni-only GCV and
@@ -514,7 +514,7 @@ run([PY, "src/analysis/fetch_ted_domains.py"],
 # ## Step 3 -- Embeddings
 #
 # ProtT5 (MutPred-PPI), ESM-2 (eSIG-Net), MINT, PPLM -- one cache per dataset.
-# QUICK mode covers `sahni_fragoza` only (Fig 3); full mode adds `sahni_only`
+# QUICK mode covers `sahni_fragoza` only (Fig 1); full mode adds `sahni_only`
 # (S2) and `sahni_fragoza_varchamp_all` (S6), plus `varchamp_all` for the
 # blind test. SWING needs no precomputed cache -- Doc2Vec is fit per run.
 
@@ -552,7 +552,7 @@ for ds in _GCV_DATASETS:
        produces=[_MAPPED / f"{ds}_pplm.pkl"], name=f"precompute_pplm_embeddings.py [{ds}]")
 
 # %% [markdown]
-# ## Step 4 -- Group cross-validation (Fig 3, S3, S6)
+# ## Step 4 -- Group cross-validation (Fig 1, S3, S6)
 #
 # Each comparison method runs from its own upstream checkout under
 # `external_methods/`; Step 0 reports which are present. The `git clone` lines
@@ -660,7 +660,7 @@ else:
           "figures render without its curve.")
 
 # %% [markdown]
-# ## Step 5 -- Cross-validation figures (Fig 3, S3, S4, S1)
+# ## Step 5 -- Cross-validation figures (Fig 1, S3, S4, S1)
 
 # %%
 try:
@@ -688,13 +688,13 @@ except RuntimeError as exc:
     print(f"[skip] biclass_sf_gcv.py: {exc}")
 
 _ROC_DIR = _GCV_DIR / "roc_plots_with_variance"
-show(_ROC_DIR / "roc_sahni_fragoza_with_variance.png", "Fig 3")
+show(_ROC_DIR / "roc_sahni_fragoza_with_variance.png", "Fig 1")
 show(_ROC_DIR / "roc_sahni_with_variance.png", "S2")
 show(_ROC_DIR / "ablation_bar_sahni_fragoza_with_variance.png", "S4")
 show(_RESULTS_DIR / "biclass_gcv" / "roc_sahni_fragoza_biclass_with_variance.png", "S1")
 
 # %% [markdown]
-# ## Step 6 -- VarChAMP blind test (Fig 4, S3)
+# ## Step 6 -- VarChAMP blind test (Fig 2, S3)
 #
 # Train on `sahni_fragoza_mapped090826`, predict on all of
 # `varchamp_all_mapped090826` -- see `run_varchamp_blind_test.py`'s module
@@ -712,7 +712,7 @@ _VARCHAMP_ROWS = _MAPPED / f'{dataset_name("varchamp_all")}_rows.csv.gz'
 _VARCHAMP_AVAILABLE = _VARCHAMP_ROWS.exists()
 
 if not _VARCHAMP_AVAILABLE:
-    print(f"[skip] Step 6: {_VARCHAMP_ROWS} is absent -- Fig 4 and S3 are not "
+    print(f"[skip] Step 6: {_VARCHAMP_ROWS} is absent -- Fig 2 and S3 are not "
           "independently reproducible without unpublished VarChAMP data.")
 else:
     _BLIND_DIR = _RESULTS_DIR / "varchamp_seqcnf_newvar_eval"
@@ -744,7 +744,7 @@ else:
     except RuntimeError as exc:
         print(f"[skip] blind_test_figures.py: {exc}")
 
-    show(_BLIND_DIR / "roc_plots" / "roc_varchamp_blind_test.png", "Fig 4")
+    show(_BLIND_DIR / "roc_plots" / "roc_varchamp_blind_test.png", "Fig 2")
     show(_BLIND_DIR / "roc_plots" / "roc_varchamp_blind_test_training_comparison.png", "S3")
 
 # %% [markdown]
@@ -902,16 +902,16 @@ else:
     print("[skip] Step 8: needs Step 7's variant-DB predictions.")
 
 # %% [markdown]
-# ## Step 9 -- Variant-repository figures and tables (Fig 5, S6, S8, ...)
+# ## Step 9 -- Variant-repository figures and tables (Fig 3, S6, S8, ...)
 
 # %%
 if _VDB_READY:
     run([PY, "src/analysis/variant_db_charts.py", "--data-dir", str(_VDB_DIR)] + _DEMO_ARGS,
-       name="variant_db_charts.py [Fig 5]")
+       name="variant_db_charts.py [Fig 3]")
     # The k=3 figure (S7) is written by the --controlled-bootstrap --k3-only run
     # in Step 8; there is no separate pass. `--controlled-k 3` is not an argument
     # variant_db_charts.py accepts, so this call aborted the notebook.
-    show(_VDB_DIR / "enrichment_bootstrap_sufficient_partners.png", "Fig 5")
+    show(_VDB_DIR / "enrichment_bootstrap_sufficient_partners.png", "Fig 3")
     show(_VDB_DIR / "enrichment_bootstrap_sufficient_partners_k3.png", "S7")
 
     run([PY, "src/analysis/threshold_sensitivity.py", "--n-bootstrap", str(N_BOOTSTRAP),
@@ -919,7 +919,7 @@ if _VDB_READY:
        name="threshold_sensitivity.py")
 
     # Optional presentation figure: quasi-null against edgetic enrichment on one
-    # pair of axes, read from the bootstrap cache the Fig 5 step already wrote.
+    # pair of axes, read from the bootstrap cache the Fig 3 step already wrote.
     # Not a manuscript figure, so it is off unless PRESENTATION_FIGURES is set.
     if PRESENTATION_FIGURES:
         run([PY, "src/analysis/enrichment_scatter.py",
@@ -934,7 +934,7 @@ if _VDB_READY:
 
     # One figure, two panels. (A) one point per variant sample:
     # stability-disruption enrichment (x) against PPI-disruption enrichment (y),
-    # both relative to gnomAD and both using the same statistic as Fig 5, with
+    # both relative to gnomAD and both using the same statistic as Fig 3, with
     # the binned gnomAD/COSMIC/oncogene/TSG categories drawn as progressions.
     # (B) the per-variant density behind twelve of those samples.
     # No --panels: the two-panel rebuild does not take one, and passing it made
@@ -955,7 +955,7 @@ if _VDB_READY:
     run([PY, "src/analysis/cosmic_onco_tsg_stat_test.py"], name="cosmic_onco_tsg_stat_test.py")
 
     # Does edgetic enrichment rise with COSMIC recurrence? Reported three ways:
-    # across the cumulative Fig 5 strata (with a bootstrap interval on rho,
+    # across the cumulative Fig 3 strata (with a bootstrap interval on rho,
     # because those strata are nested), against each variant's raw recurrence
     # count, and -- with --disjoint -- over non-overlapping bins. `requires` the
     # COSMIC recurrence annotation, which needs a licence.
@@ -1010,14 +1010,14 @@ run([PY, "src/analysis/export_reconstruction_tables.py", "--figure", "all"],
 import datetime
 
 _MANIFEST = [
-    ("Fig 3",  _ROC_DIR / "roc_sahni_fragoza_with_variance.png"),
+    ("Fig 1",  _ROC_DIR / "roc_sahni_fragoza_with_variance.png"),
     ("S2",     _ROC_DIR / "roc_sahni_with_variance.png"),
     ("S4",     _ROC_DIR / "ablation_bar_sahni_fragoza_with_variance.png"),
     ("S6",     _ROC_DIR / "roc_sahni_fragoza_varchamp_all_with_variance.png"),
     ("S1", _RESULTS_DIR / "biclass_gcv" / "roc_sahni_fragoza_biclass_with_variance.png"),
-    ("Fig 4",  _RESULTS_DIR / "varchamp_seqcnf_newvar_eval" / "roc_plots" / "roc_varchamp_blind_test.png"),
+    ("Fig 2",  _RESULTS_DIR / "varchamp_seqcnf_newvar_eval" / "roc_plots" / "roc_varchamp_blind_test.png"),
     ("S3",     _RESULTS_DIR / "varchamp_seqcnf_newvar_eval" / "roc_plots" / "roc_varchamp_blind_test_training_comparison.png"),
-    ("Fig 5",  _VDB_DIR / "enrichment_bootstrap_sufficient_partners.png"),
+    ("Fig 3",  _VDB_DIR / "enrichment_bootstrap_sufficient_partners.png"),
     ("S7",     _VDB_DIR / "enrichment_bootstrap_sufficient_partners_k3.png"),
     ("S8",     _RESULTS_DIR / "robustness" / "threshold_sensitivity.png"),
     ("S9", _RESULTS_DIR / "protein_class" / "pathogenic_by_class.png"),
@@ -1042,33 +1042,39 @@ for label, path in _MANIFEST + (_PRESENTATION_MANIFEST if PRESENTATION_FIGURES e
     age_str = f"{age.days}d" if age else "-"
     print(f"{label:<14} {'yes' if exists else 'NO':<7} {age_str:<12} {path}")
 
-# Rebuild figures/ from the manifest. Only PNGs are linked: the .tex tables are
-# written directly into figures/ by their producers.
+# Rebuild figures/ from the manifest. The .tex tables are written directly into
+# figures/ by their producers, so they are not linked here. Every producer saves
+# each figure twice -- a vector .pdf, which is what the manuscript includes and
+# what the journal requires, and a .png alongside it for on-screen review -- so
+# both siblings are linked whenever they exist.
 _FIG_DIR = REPO / "figures"
 _FIG_DIR.mkdir(exist_ok=True)
 _wanted = {}
 for label, path in _MANIFEST + _PRESENTATION_MANIFEST:
-    if path.suffix != ".png" or not path.exists():
+    if path.suffix != ".png":
         continue
-    link = _FIG_DIR / path.name
-    _wanted[link.name] = path
-    rel = os.path.relpath(path, _FIG_DIR)
-    if link.is_symlink() and os.readlink(link) == rel:
-        continue
-    if link.is_symlink() or link.exists():
-        link.unlink()
-    link.symlink_to(rel)
-    print(f"[link]    figures/{link.name} -> {rel}")
+    for target in (path.with_suffix(".pdf"), path):
+        if not target.exists():
+            continue
+        link = _FIG_DIR / target.name
+        _wanted[link.name] = target
+        rel = os.path.relpath(target, _FIG_DIR)
+        if link.is_symlink() and os.readlink(link) == rel:
+            continue
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        link.symlink_to(rel)
+        print(f"[link]    figures/{link.name} -> {rel}")
 
 # Drop links the manifest no longer names, and any left dangling.
-for link in _FIG_DIR.glob("*.png"):
+for link in list(_FIG_DIR.glob("*.png")) + list(_FIG_DIR.glob("*.pdf")):
     if link.name not in _wanted or not link.resolve().exists():
         link.unlink()
         print(f"[unlink]  figures/{link.name} (no longer produced)")
 
-print(f"\nfigures/ holds {len(_wanted)} figures + "
+print(f"\nfigures/ holds {len(_wanted)} figure files + "
       f"{len(list(_FIG_DIR.glob('*.tex')))} tables")
 
 print("\nDrawn by hand, not regenerated by anything in this repo:")
-print("  Fig 1 (MutPred-PPI_pipeline.png), Fig 2 (MutPred-PPI_architecture.png), "
-      "the CDC42 example panel (CDC42_WASP_Y64.png)")
+print("  Fig 5 (MutPred-PPI_pipeline.png), Fig 6 (MutPred-PPI_architecture.png), "
+      "the Fig 4 complex example panel (CUL3_KCTD5_R128.png)")

@@ -69,7 +69,11 @@ class MissingInputs(RuntimeError):
 def build_tensors(rows, dataset: str, *, store: ContactGraphStore | None = None,
                   t5: dict | None = None, verbose: bool = True,
                   use_wt_emb: bool = False, require_complete: bool = True,
-                  two_hop: bool = True):
+                  two_hop: bool = True,
+                  node_chain_flag: bool = False, node_plddt: bool = False,
+                  node_pca: int | None = None,
+                  residue_cache_path: str | None = None,
+                  want_wt_nodes: bool = False):
     """Per-row graph and embedding tensors, aligned to `rows` by position.
 
     Returns a dict of lists plus `usable`, a boolean mask, and `reasons`, a
@@ -93,6 +97,33 @@ def build_tensors(rows, dataset: str, *, store: ContactGraphStore | None = None,
     factor shows up directly in GPU memory and step time. Pass `two_hop=False`
     to reproduce the whole-complex behaviour.
 
+    INTERNAL EXPERIMENTAL OPTIONS (all default-off; with every one at its default
+    this function is byte-identical to the published behaviour). None of these
+    are used by the publication pipeline.
+
+    `node_chain_flag` appends a 0/1 column marking chain A vs chain B. The graph
+    carries no chain identity today -- it is purely positional -- so a head that
+    needs to tell the two chains apart cannot.
+
+    `node_plddt` appends the per-residue AF3 pLDDT, scaled to [0,1]. Read from
+    the per-residue cache built by `analysis/build_residue_cache.py`; pass
+    `residue_cache_path` to point at one built for THIS dataset. The published
+    cache at `datasets/annotations/residue_cache.pkl` covers sahni_fragoza only
+    (2,867 of 4,436 pairs on sahni_fragoza_varchamp_all -- 35.8% of rows), so
+    using it on the larger dataset would silently shrink the denominator. A
+    missing or mis-lengthed entry therefore RAISES rather than skipping.
+
+    `node_pca` reduces the ProtT5 block to this many dimensions. The scalar
+    columns above are appended AFTER the reduction, never compressed into it.
+    NOTE: `build_tensors` runs once for the whole table, before fold splitting,
+    so this PCA is fitted transductively. It is unsupervised, and mirrors the
+    prefit MegaScale mutation-diff scaler that is already applied identically
+    every fold -- acceptable for screening, but refit per-fold before believing
+    any result that depends on it.
+
+    `want_wt_nodes` additionally returns `node_emb_wt`, the same graph built
+    with wild-type interactor rows, for heads that contrast WT against mutant.
+
     `seq_lengths` continues to describe the ORIGINAL sequences under `two_hop`:
     it reaches the model only as `num_mut_res`, which the forward ignores
     whenever a mutation-site difference is supplied, and train_fold always
@@ -102,10 +133,49 @@ def build_tensors(rows, dataset: str, *, store: ContactGraphStore | None = None,
     store = store or open_store()
     t5 = t5 if t5 is not None else load_prott5(dataset)
 
+    # ── experimental node-feature setup (no-ops unless explicitly enabled) ────
+    _res_cache = None
+    if node_plddt:
+        import pickle as _pickle
+        _path = residue_cache_path
+        if _path is None:
+            from paths import ANNOTATIONS_DIR
+            _path = str(ANNOTATIONS_DIR / "residue_cache.pkl")
+        with open(_path, "rb") as _fh:
+            _res_cache = _pickle.load(_fh)
+    _plddt_cache: dict[tuple[str, str], np.ndarray] = {}
+
+    def _plddt_for(ia: str, pa: str, n_nodes: int) -> np.ndarray:
+        """Per-residue pLDDT/100 in graph-node order (interactor rows, then partner).
+
+        Raises on a miss or a length disagreement. Silently dropping such rows
+        would shrink this method's denominator relative to every other method,
+        which is exactly what `require_complete` exists to prevent.
+        """
+        key = (ia, pa)
+        if key not in _plddt_cache:
+            from analysis.build_residue_cache import lookup as _residue_lookup
+            rec = _residue_lookup(_res_cache, ia, pa)
+            if rec is None or rec.get(ia) is None or rec.get(pa) is None:
+                raise MissingInputs(
+                    f"{ia}/{pa}: no per-residue pLDDT. The published cache covers "
+                    f"sahni_fragoza only -- pass residue_cache_path for a cache "
+                    f"built from this dataset's rows table.")
+            _plddt_cache[key] = np.concatenate(
+                [rec[ia]["plddt"], rec[pa]["plddt"]]).astype(np.float32) / 100.0
+        arr = _plddt_cache[key]
+        if len(arr) != n_nodes:
+            raise MissingInputs(
+                f"{ia}/{pa}: pLDDT length {len(arr)} != {n_nodes} graph nodes; "
+                f"the cache and the sequences disagree.")
+        return arr
+
     n = len(rows)
-    out = {k: [None] * n for k in
-           ("edge_index", "node_emb", "mut_diff", "mutation_idx",
-            "pos_labels", "neg_labels", "seq_lengths", "clusters")}
+    _keys = ["edge_index", "node_emb", "mut_diff", "mutation_idx",
+             "pos_labels", "neg_labels", "seq_lengths", "clusters"]
+    if want_wt_nodes:
+        _keys.append("node_emb_wt")
+    out = {k: [None] * n for k in _keys}
     usable = np.zeros(n, dtype=bool)
     # A named reason per excluded row, never a bare `continue`: ~1,300 rows once
     # vanished from this path untraced because the skips were silent.
@@ -172,13 +242,35 @@ def build_tensors(rows, dataset: str, *, store: ContactGraphStore | None = None,
                 f"chains are swapped")
 
         node_emb = np.concatenate([wt if use_wt_emb else mt, pb])
+        node_emb_wt = np.concatenate([wt, pb]) if want_wt_nodes else None
+
+        # Experimental scalar node features. Appended BEFORE the two-hop slice so
+        # the slice applies to the augmented array, and kept out of any PCA below
+        # (see `_pca_block`) so they are not compressed into principal components.
+        extra_cols = []
+        if node_chain_flag:
+            extra_cols.append(np.concatenate(
+                [np.zeros(len(a_seq), dtype=np.float32),
+                 np.ones(len(b_seq), dtype=np.float32)])[:, None])
+        if node_plddt:
+            extra_cols.append(
+                _plddt_for(str(r.interactor), str(r.partner),
+                           len(a_seq) + len(b_seq))[:, None])
+
         local_mut_idx = mut_idx
         if two_hop:
             keep, edge_index, local_mut_idx = two_hop_subgraph(edge_index, mut_idx)
             node_emb = node_emb[keep]
+            if node_emb_wt is not None:
+                node_emb_wt = node_emb_wt[keep]
+            extra_cols = [c[keep] for c in extra_cols]
 
         out["edge_index"][i] = edge_index
         out["node_emb"][i] = node_emb
+        if extra_cols:
+            out.setdefault("_extra_cols", [None] * n)[i] = np.hstack(extra_cols)
+        if node_emb_wt is not None:
+            out["node_emb_wt"][i] = node_emb_wt
         out["mut_diff"][i] = mt[mut_idx] - wt[mut_idx]
         out["mutation_idx"][i] = local_mut_idx
         out["seq_lengths"][i] = [len(a_seq), len(b_seq)]
@@ -214,6 +306,43 @@ def build_tensors(rows, dataset: str, *, store: ContactGraphStore | None = None,
             f"extend the ProtT5 cache, or pass require_complete=False to score "
             f"the covered subset.{detail}"
         )
+
+    # ── experimental: PCA the ProtT5 block, then append the scalar columns ───
+    # Order matters. The scalars (chain flag, pLDDT) are appended AFTER the
+    # reduction; folding them into the PCA input would mix them into principal
+    # components and destroy them as interpretable features.
+    _extra = out.pop("_extra_cols", None)
+    if node_pca is not None or _extra is not None:
+        idx_ok = np.flatnonzero(usable)
+
+        def _pca_block(key: str):
+            if node_pca is None:
+                return None
+            rng = np.random.RandomState(0)
+            stacked = np.vstack([out[key][i] for i in idx_ok])
+            sub = stacked if len(stacked) <= 200_000 else stacked[
+                rng.choice(len(stacked), 200_000, replace=False)]
+            from sklearn.decomposition import PCA
+            p = PCA(n_components=min(node_pca, sub.shape[0], sub.shape[1]),
+                    random_state=0).fit(sub)
+            if verbose:
+                print(f"  node PCA ({key}): {stacked.shape[1]} -> "
+                      f"{p.n_components_} dims, "
+                      f"{p.explained_variance_ratio_.sum():.3f} variance retained",
+                      flush=True)
+            return p
+
+        for key in ("node_emb", "node_emb_wt"):
+            if key not in out:
+                continue
+            p = _pca_block(key)
+            for i in idx_ok:
+                block = out[key][i]
+                if p is not None:
+                    block = p.transform(block).astype(np.float32)
+                if _extra is not None and _extra[i] is not None:
+                    block = np.hstack([block, _extra[i]]).astype(np.float32)
+                out[key][i] = block
 
     out["usable"] = usable
     out["reasons"] = reasons

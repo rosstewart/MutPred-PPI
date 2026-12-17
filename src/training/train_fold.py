@@ -92,6 +92,13 @@ def train_fold(
     n_epochs: int = 100,
     preload: bool | None = None,   # None = decide from free GPU memory
     fuse_batch: bool = True,       # one forward per optimiser step, not per sample
+    # ── INTERNAL EXPERIMENTAL KNOBS (every default reproduces published behaviour) ──
+    num_gat_layers: int = 2,
+    variant_ids: Optional[list] = None,  # one "{interactor}|{mutation}" per row
+    loss_beta: float = 0.0,        # row weight (1/n_partners)**beta; 0 = per-row (today)
+    loss_alpha_edgetic: float = 1.0,   # extra weight on training-fold edgetic variants
+    loss_lambda: float = 0.0,      # weight on the within-variant ranking hinge
+    rank_margin: float = 0.3,
 ) -> Tuple[list, list]:
     # ── reproducibility ───────────────────────────────────────────────────────
     torch.manual_seed(seed)
@@ -150,7 +157,8 @@ def train_fold(
             # transfers complex_gat2 weights; binding_predictor input dim differs so skipped
             _load_ckpt(_MEGASCALE_PRETRAINED_PATH, model)
     else:
-        model = GAT_mut_processor(input_dim=X[0].shape[1])
+        model = GAT_mut_processor(input_dim=X[0].shape[1],
+                                  num_gat_layers=num_gat_layers)
 
         # ── checkpoint loading ─────────────────────────────────────────────
         # Note: complex_gat1 input_dim differs between monomer (1024) and PPI
@@ -273,8 +281,71 @@ def train_fold(
 
     num_pos = sum(y_train)
     num_neg = len(y_train) - num_pos
-    pos_weight = torch.tensor([num_neg / num_pos if num_pos > 0 else 1.0]).to(device)
+
+    # ── experimental row weighting (Phase C) ─────────────────────────────────
+    # Default (loss_beta=0, loss_alpha_edgetic=1) leaves w_train all-ones and
+    # pos_weight exactly as published, so this block is inert unless asked for.
+    #
+    # Motivation: the published loss weights every (variant, partner) row
+    # equally, so a quasi-WT variant with 50 partners contributes 50x a
+    # single-partner one. But naive per-variant normalisation alone backfires:
+    # it also demotes edgetic variants (they have MORE partners by necessity,
+    # >=2 being the precondition) and promotes single-partner variants, which
+    # carry zero partner-ranking information. Hence the separate alpha.
+    #
+    # Edgotype is computed from the TRAINING rows only -- never the test fold.
+    w_train = np.ones(len(y_train), dtype=np.float64)
+    train_variant = None
+    if variant_ids is not None:
+        train_variant = [str(variant_ids[j]) for j in train_idx]
+        from collections import defaultdict
+        members: dict = defaultdict(list)
+        for pos_in_train, v in enumerate(train_variant):
+            members[v].append(pos_in_train)
+        for v, idxs in members.items():
+            n_part = len(idxs)
+            ys = [y_train[k] for k in idxs]
+            is_edgetic = (0 < sum(ys) < n_part)
+            w = (1.0 / n_part) ** loss_beta
+            if is_edgetic:
+                w *= loss_alpha_edgetic
+            for k in idxs:
+                w_train[k] = w
+        w_train = w_train / w_train.mean()      # keep the effective LR scale
+
+    # pos_weight must be recomputed under the new weights, or the class balance
+    # the published recipe relies on is silently broken by the reweighting.
+    _wp = float((w_train * np.asarray(y_train)).sum())
+    _wn = float((w_train * (1.0 - np.asarray(y_train, dtype=float))).sum())
+    pos_weight = torch.tensor([_wn / _wp if _wp > 0 else 1.0]).to(device)
     loss_fn = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    _use_weighting = not np.allclose(w_train, 1.0)
+    _loss_none = nn.BCEWithLogitsLoss(pos_weight=pos_weight, reduction="none")
+    w_train_t = torch.tensor(w_train, dtype=torch.float, device=device)
+
+    def _rank_hinge(logits, targets, variants):
+        """Within-variant pairwise hinge over (disrupted, retained) partner pairs.
+
+        Only variants that are edgetic *within this batch* contribute; quasi-null,
+        quasi-WT and single-partner variants produce no pairs, which is the point
+        -- this term optimises partner ranking and nothing else.
+        """
+        total = logits.new_zeros(())
+        n_pairs = 0
+        by_v: dict = {}
+        for k, v in enumerate(variants):
+            by_v.setdefault(v, []).append(k)
+        for idxs in by_v.values():
+            if len(idxs) < 2:
+                continue
+            t = targets[idxs]
+            if not (0 < float(t.sum()) < len(idxs)):
+                continue
+            s = logits[idxs]
+            sp, sn = s[t > 0.5], s[t <= 0.5]
+            total = total + torch.relu(rank_margin - sp[:, None] + sn[None, :]).sum()
+            n_pairs += sp.numel() * sn.numel()
+        return total / n_pairs if n_pairs else total
 
     optimizer = torch.optim.Adam(
         filter(lambda p: p.requires_grad, model.parameters()), lr=lr)
@@ -332,28 +403,53 @@ def train_fold(
         shuffled = list(range(len(train_g)))
         random.shuffle(shuffled)
         total_loss = 0.0
-        logits_buf: list = []
-        targets_buf: list = []
 
-        for idx, i in enumerate(shuffled):
-            logits_buf.append(i)          # sample indices; the forward is deferred
-            targets_buf.append(y_train_t[i])
+        # Default batching is contiguous slices of the shuffled order -- exactly
+        # what the original flush-every-batch_size loop produced.
+        if loss_lambda > 0 and train_variant is not None:
+            # The ranking term needs a variant's disrupted AND retained partners
+            # in the SAME batch. Under a plain shuffle of ~21k rows that almost
+            # never happens at batch_size 16, so the term would be silently
+            # ~always zero. Pack whole variant groups instead; a group larger
+            # than batch_size becomes its own (larger) batch, which _fused
+            # handles since it concatenates graphs rather than stacking them.
+            groups: dict = {}
+            for i in shuffled:
+                groups.setdefault(train_variant[i], []).append(i)
+            batches, cur = [], []
+            for g in groups.values():
+                if cur and len(cur) + len(g) > batch_size:
+                    batches.append(cur); cur = []
+                cur.extend(g)
+                if len(cur) >= batch_size:
+                    batches.append(cur); cur = []
+            if cur:
+                batches.append(cur)
+        else:
+            batches = [shuffled[i:i + batch_size]
+                       for i in range(0, len(shuffled), batch_size)]
 
-            if (idx + 1) % batch_size == 0 or idx == len(shuffled) - 1:
-                sites = [train_pos[j][0] if train_pos[j] else train_neg[j][0]
-                         for j in logits_buf]
-                optimizer.zero_grad()
-                with torch.amp.autocast("cuda", enabled=use_amp):
-                    loss = loss_fn(
-                        _fused(train_g, train_e, train_d, sites, logits_buf),
-                        torch.stack(targets_buf))
-                amp_scaler.scale(loss).backward()
-                amp_scaler.unscale_(optimizer)
-                nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-                amp_scaler.step(optimizer)
-                amp_scaler.update()
-                total_loss += loss.item()
-                logits_buf, targets_buf = [], []
+        for logits_buf in batches:
+            sites = [train_pos[j][0] if train_pos[j] else train_neg[j][0]
+                     for j in logits_buf]
+            targets = torch.stack([y_train_t[i] for i in logits_buf])
+            optimizer.zero_grad()
+            with torch.amp.autocast("cuda", enabled=use_amp):
+                logits = _fused(train_g, train_e, train_d, sites, logits_buf)
+                if _use_weighting:
+                    w = w_train_t[torch.tensor(logits_buf, device=device)]
+                    loss = (_loss_none(logits, targets) * w).sum() / w.sum()
+                else:
+                    loss = loss_fn(logits, targets)
+                if loss_lambda > 0 and train_variant is not None:
+                    loss = loss + loss_lambda * _rank_hinge(
+                        logits, targets, [train_variant[i] for i in logits_buf])
+            amp_scaler.scale(loss).backward()
+            amp_scaler.unscale_(optimizer)
+            nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            amp_scaler.step(optimizer)
+            amp_scaler.update()
+            total_loss += loss.item()
 
         print(f"fold {fold} Epoch {epoch + 1}: Train loss: {total_loss:.4f}", flush=True)
 

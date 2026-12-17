@@ -466,7 +466,7 @@ def default_fit_predict_fold(train_df, test_df, *, make_predictor, args, fold):
 
 
 def run_gcv(cfg, args, *, result_stem, make_predictor=None, preflight=None,
-            fit_predict_fold=None):
+            fit_predict_fold=None, splits_loader=None, dump_row_scores=False):
     """One GCV implementation for every trained method.
 
     A method supplies only how a fold is trained and scored: `make_predictor`
@@ -521,9 +521,15 @@ def run_gcv(cfg, args, *, result_stem, make_predictor=None, preflight=None,
         return
 
     _n_folds = getattr(args, "n_folds", None)
+    row_score_records: list = []
     for gcv_seed in range(start_gcv, args.n_gcv):
         print(f"\n{'='*60}\nGCV seed {gcv_seed}/{args.n_gcv - 1}", flush=True)
-        fold_splits, test_classes = load_splits(cfg, gcv_seed, n_folds=_n_folds)
+        # splits_loader is an internal/experimental hook (interactor grouping);
+        # when None this is exactly the published precomputed-table path.
+        if splits_loader is None:
+            fold_splits, test_classes = load_splits(cfg, gcv_seed, n_folds=_n_folds)
+        else:
+            fold_splits, test_classes = splits_loader(cfg, rows, gcv_seed, _n_folds)
         if _n_folds is not None:
             print(f"  SMOKE TEST: {len(fold_splits)} of 10 folds -- the AUCs "
                   f"below are over a fraction of the data and are not "
@@ -564,6 +570,14 @@ def run_gcv(cfg, args, *, result_stem, make_predictor=None, preflight=None,
         for (fold, train_idx, test_idx), preds in zip(fold_splits, fold_preds):
             all_preds.extend(preds.tolist())
             all_labels.extend(labels[test_idx].tolist())
+            if dump_row_scores:
+                # Per-row scores make edgetic / stratified metrics computable
+                # later without re-running and without re-deriving the bucket
+                # ordering that detailed_results.pkl requires. Additive output.
+                for ri, pv in zip(np.asarray(test_idx), np.asarray(preds, dtype=float)):
+                    row_score_records.append(
+                        (int(ri), int(gcv_seed), int(fold), float(pv),
+                         float(labels[int(ri)])))
 
         print(f"\nGCV seed {gcv_seed} — per-class AUROCs:", flush=True)
         micro_auc, macro_auc, fold_results = _compute_class_aucs(
@@ -587,6 +601,13 @@ def run_gcv(cfg, args, *, result_stem, make_predictor=None, preflight=None,
         # Checkpoint every seed, not just at the end, so an interrupted run
         # resumes from the last completed seed.
         _save_gcv(outdir, result_stem, micro_aucs, macro_aucs, detailed_results)
+
+    if dump_row_scores and row_score_records:
+        rs = pd.DataFrame(row_score_records,
+                          columns=["row_index", "seed", "fold", "pred", "label"])
+        rs_path = outdir / f"{result_stem}_row_scores.csv.gz"
+        rs.to_csv(rs_path, index=False, compression="gzip")
+        print(f"Per-row scores -> {rs_path}  ({len(rs)} rows)", flush=True)
 
     print(f"\nResults saved to {outdir}/  ({result_stem}_*)", flush=True)
 
@@ -657,6 +678,47 @@ def complex_clusters(rows, identity: float = 0.5) -> list:
     complexes = [f"{a}{b}" for a, b in
                  zip(rows["interactor_sequence"], rows["partner_sequence"])]
     return cluster_sequences(complexes, identity=identity)
+
+
+def interactor_clusters(rows, identity: float = 0.5) -> list:
+    """INTERNAL/EXPERIMENTAL grouping: cluster on the INTERACTOR sequence only.
+
+    This is deliberately NOT how any published split is built -- see
+    `complex_clusters`, which clusters the full complex and is the only grouping
+    the reported numbers use. Grouping on one chain is weaker: a partner seen in
+    training may reappear in test, so the C1/C2/C3 stratification degenerates
+    (few or no true C3) and those numbers stop being comparable to published ones.
+
+    It exists for one reason: the edgetic (partner-ranking) metric is undefined
+    unless a variant's partners are scored by the SAME fold model. Under complex
+    clustering they usually are not -- measured on sahni_fragoza_varchamp_all,
+    only 292 of 862 evaluable groups stay inside one fold -- which makes a pooled
+    edgetic readout an artifact of the split rather than a property of the model.
+    Clustering on the interactor puts every partner of a variant in the same
+    fold by construction, so all 862 groups become evaluable within-fold.
+
+    Use complex grouping for C1/C2/C3, and this for edgetic. Never mix them up.
+    """
+    return cluster_sequences(list(rows["interactor_sequence"]), identity=identity)
+
+
+def make_interactor_splits(cfg, rows, seed: int, n_folds: int | None = None,
+                           identity: float = 0.5, n_splits: int = 10):
+    """`load_splits`-shaped (fold_splits, test_classes) for interactor grouping.
+
+    Computed on the fly rather than read from a precomputed table, because no
+    such table exists for this grouping and none should be written -- these are
+    internal experiment splits, not published artifacts.
+    """
+    clusters = interactor_clusters(rows, identity=identity)
+    fold_splits = make_fold_splits(clusters, seed, n_splits=n_splits)
+    pairs = list(zip(rows["interactor"], rows["partner"]))
+    classes = compute_pair_test_classes(pairs, fold_splits)
+    if n_folds is not None and n_folds < len(fold_splits):
+        kept = sum(len(te) for _f, _tr, te in fold_splits[:n_folds])
+        fold_splits = fold_splits[:n_folds]
+        classes = classes[:kept]
+    return fold_splits, classes
 
 
 def make_fold_splits(clusters: list, gcv_seed: int, n_splits: int = 10) -> list:

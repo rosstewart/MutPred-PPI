@@ -18,30 +18,30 @@ its target exists; `ls -l figures/` shows the targets.
 | Label | Output | Produced by | Needs |
 |---|---|---|---|
 | Table 1 | `training_data_table.tex` | `analysis/generate_training_table.py` | mapped source CSVs |
-| Fig 3 | `roc_sahni_fragoza_with_variance.png` | `analysis/run_roc_comparison.py` | GCV, `sahni_fragoza`, all methods |
-| Fig 4 | `roc_varchamp_blind_test.png` | `analysis/blind_test_figures.py` | VarChAMP blind test |
-| Fig 5 | `enrichment_bootstrap_sufficient_partners.png` | `analysis/variant_db_charts.py --edgotype-bootstrap` | all six repositories classified |
+| Fig 1 | `roc_sahni_fragoza_with_variance.pdf` | `analysis/run_roc_comparison.py` | GCV, `sahni_fragoza`, all methods |
+| Fig 2 | `roc_varchamp_blind_test.pdf` | `analysis/blind_test_figures.py` | VarChAMP blind test |
+| Fig 3 | `enrichment_bootstrap_sufficient_partners.pdf` | `analysis/variant_db_charts.py --edgotype-bootstrap` | all six repositories classified |
 | Table S1 | `variant_db_stats_table.tex` | `analysis/extract_variant_db_stats.py` | all six repositories |
-| S2 | `roc_sahni_with_variance.png` | `analysis/run_roc_comparison.py` | GCV, `sahni_only` |
-| S3 | `roc_varchamp_blind_test_training_comparison.png` | `analysis/blind_test_figures.py` | blind test, both training sets |
-| S4 | `ablation_bar_sahni_fragoza_with_variance.png` | `analysis/run_roc_ablation.py` | GCV ablations, `sahni_fragoza` |
-| S6 | `roc_sahni_fragoza_varchamp_all_with_variance.png` | `analysis/run_roc_comparison.py` | GCV, `sahni_fragoza_varchamp_all` (needs VarChAMP) |
-| S7 | `enrichment_bootstrap_sufficient_partners_k3.png` | `analysis/variant_db_charts.py --controlled-bootstrap --k3-only` | all six repositories classified |
-| S8 | `threshold_sensitivity.png` | `analysis/threshold_sensitivity.py` | all six repositories classified |
-| S1 | `roc_sahni_fragoza_biclass_with_variance.png` | `analysis/biclass_sf_gcv.py` | GCV, `sahni_fragoza` |
-| S9 | `pathogenic_by_class.png` | `analysis/protein_class_enrichment.py` | ClinVar + gnomAD predictions, GO annotations |
-| S5 | `combined_robustness_by_class.png` | `analysis/combined_robustness_figure.py` | interface-surface-buried / local confidence / protein-class stratifications |
-| S10 | `stability_interaction_scatter.png` | `analysis/stability_interaction_scatter.py` | interaction + stability predictions |
+| S2 | `roc_sahni_with_variance.pdf` | `analysis/run_roc_comparison.py` | GCV, `sahni_only` |
+| S3 | `roc_varchamp_blind_test_training_comparison.pdf` | `analysis/blind_test_figures.py` | blind test, both training sets |
+| S4 | `ablation_bar_sahni_fragoza_with_variance.pdf` | `analysis/run_roc_ablation.py` | GCV ablations, `sahni_fragoza` |
+| S6 | `roc_sahni_fragoza_varchamp_all_with_variance.pdf` | `analysis/run_roc_comparison.py` | GCV, `sahni_fragoza_varchamp_all` (needs VarChAMP) |
+| S7 | `enrichment_bootstrap_sufficient_partners_k3.pdf` | `analysis/variant_db_charts.py --controlled-bootstrap --k3-only` | all six repositories classified |
+| S8 | `threshold_sensitivity.pdf` | `analysis/threshold_sensitivity.py` | all six repositories classified |
+| S1 | `roc_sahni_fragoza_biclass_with_variance.pdf` | `analysis/biclass_sf_gcv.py` | GCV, `sahni_fragoza` |
+| S9 | `pathogenic_by_class.pdf` | `analysis/protein_class_enrichment.py` | ClinVar + gnomAD predictions, GO annotations |
+| S5 | `combined_robustness_by_class.pdf` | `analysis/combined_robustness_figure.py` | interface-surface-buried / local confidence / protein-class stratifications |
+| S10 | `stability_interaction_scatter.pdf` | `analysis/stability_interaction_scatter.py` | interaction + stability predictions |
 
 These labels are the ones `notebooks/reproduce_all_figures.py` prints, so the notebook's
 output and this table agree.
 
-Figures 1 and 2 (pipeline and architecture schematics) and the CDC42 example panel are
-hand-drawn or rendered in ChimeraX; nothing in this repository regenerates them.
+Figures 5 and 6 (pipeline and architecture schematics) and the Figure 4 complex example
+panel are hand-drawn or rendered in ChimeraX; nothing in this repository regenerates them.
 
 ## Excluding variants the model was trained on
 
-Every figure that measures **enrichment over a variant repository** (Fig 5, S7, S8, S9
+Every figure that measures **enrichment over a variant repository** (Fig 3, S7, S8, S9
 and S10) excludes variants the model was trained on, and so does **Table S1**, which
 describes those same groups. A
 variant in the training set has a fitted score rather than a predicted one, and the
@@ -54,7 +54,7 @@ model reads the same mutated-site features whichever partner it is scored agains
 Matching the full triple instead would keep those rows.
 
 The definition lives in `src/analysis/training_overlap.py` and is applied in one place
-per input path: `classify_variant_dbs.py` for the stratum tables that Fig 5, S7, S8
+per input path: `classify_variant_dbs.py` for the stratum tables that Fig 3, S7, S8
 and S10 read, and `protein_class_enrichment.py` and
 `extract_variant_db_stats.py`, which read the raw prediction TSVs. Table S1's variant
 counts therefore match the sample sizes printed on the figures; `pytest tests/ --run-data`
@@ -78,8 +78,8 @@ Output: `results/variant_dbs_all_data/enrichment_scatter.png`, linked into
 `figures/enrichment_scatter.png` like the manuscript figures.
 
 Quasi-null enrichment against edgetic enrichment, one point per variant sample, which puts
-the two layers of Fig 5 on one pair of axes: right is loss of function, up is rewiring, and
-the lower left is no perturbation. It reads the bootstrap cache Fig 5 already wrote, so it
+the two layers of Fig 3 on one pair of axes: right is loss of function, up is rewiring, and
+the lower left is no perturbation. It reads the bootstrap cache Fig 3 already wrote, so it
 adds no computation and cannot disagree with it. Sized for a projector rather than a page.
 
 ## Verification utilities
@@ -299,7 +299,7 @@ Thread count is also not numerically neutral: OpenBLAS partitions reductions by 
 which moves cross-validation AUCs in the 4th decimal. Use one value for a whole suite rather
 than mixing.
 
-## Grouped Cross-Validation (Fig 3, S2)
+## Grouped Cross-Validation (Fig 1, S2)
 
 Every trained method runs through one shared runner
 ([`src/utils/gcv_common.py`](../src/utils/gcv_common.py)`::run_gcv`, which also holds
@@ -344,16 +344,16 @@ conda run -n ppi python src/evaluation/precompute_pplm_embeddings.py      --data
 
 ### Biclass SF GCV (S1)
 
-Restricts Fig 3's cross-validation to ordered protein pairs (A, B) where mutations in A include
+Restricts Fig 1's cross-validation to ordered protein pairs (A, B) where mutations in A include
 both disruptive and non-disruptive labels.
 
 ```bash
 conda run -n ppi python src/analysis/biclass_sf_gcv.py
 ```
 
-Output: `results/biclass_gcv/roc_sahni_fragoza_biclass_with_variance.png` → **S1**
+Output: `results/biclass_gcv/roc_sahni_fragoza_biclass_with_variance.pdf` → **S1**
 
-## VarChAMP Blind Test (Fig 4, S3)
+## VarChAMP Blind Test (Fig 2, S3)
 
 VarChAMP data is not redistributable; see [DATA.md](DATA.md#unpublished). Cross-reference [data.igvf.org](https://data.igvf.org).
 
@@ -377,7 +377,7 @@ conda run -n ppi python src/evaluation/run_varchamp_blind_test.py --method mutpp
 # MutPred2 (parse-only; no model to train)
 conda run -n ppi python src/analysis/import_mutpred2_varchamp_scores.py --csv /path/to/mutpred2_output.csv
 
-# Generate Fig 4 + S2
+# Generate Fig 2 + S2
 conda run -n ppi python src/analysis/blind_test_figures.py
 ```
 
@@ -388,7 +388,7 @@ retrained here, and are classed by SKEMPI training-protein overlap
 (`utils.gcv_common.skempi_test_class`), not Sahni+Fragoza overlap, same rule as their GCV
 stratification.
 
-## Variant Repository Inference (Fig 5, S7 through S10)
+## Variant Repository Inference (Fig 3, S7 through S10)
 
 Scored with the single all-data model (`weights/MutPred-PPI.pt`);
 `assert_all_data_model` refuses to start with anything else, so there is only ever one
@@ -526,12 +526,12 @@ conda run -n ppi python src/analysis/variant_db_charts.py \
 ```
 
 Output:
-- `enrichment_bootstrap_sufficient_partners.png` → **Fig 5** (ClinVar row includes Rare Benign/Benign/Pathogenic/VUS/Pathogenic AR/Pathogenic AD; HGMD row includes HGMD/AR/AD)
-- `enrichment_bootstrap_sufficient_partners_k3.png` → **S7** (same grouping, partner-controlled)
+- `enrichment_bootstrap_sufficient_partners.pdf` → **Fig 3** (ClinVar row includes Rare Benign/Benign/Pathogenic/VUS/Pathogenic AR/Pathogenic AD; HGMD row includes HGMD/AR/AD)
+- `enrichment_bootstrap_sufficient_partners_k3.pdf` → **S7** (same grouping, partner-controlled)
 
 ### Gene inheritance-mode (AR/AD) mapping
 
-Required once, before Fig 5, S7, S8 and S10:
+Required once, before Fig 3, S7, S8 and S10:
 
 ```bash
 conda run -n ppi python src/analysis/build_ar_ad_gene_sets.py
@@ -555,7 +555,7 @@ Output: `results/cosmic_stat_test/cosmic_onco_tsg_qn_vs_edgetic.tex` → **COSMI
 conda run -n ppi python src/analysis/protein_class_enrichment.py
 ```
 
-Output: `results/protein_class/pathogenic_by_class.png` → **S9**
+Output: `results/protein_class/pathogenic_by_class.pdf` → **S9**
 
 ### Stability vs interaction enrichment (S10)
 
@@ -563,12 +563,12 @@ Output: `results/protein_class/pathogenic_by_class.png` → **S9**
 conda run -n ppi python src/analysis/stability_interaction_scatter.py
 ```
 
-Output: `results/stability_interaction/stability_interaction_scatter.png` → **S10**
+Output: `results/stability_interaction/stability_interaction_scatter.pdf` → **S10**
 
-Two panels. (A) one point per variant sample: stability-disruption enrichment against
+Two panels. (a) one point per variant sample: stability-disruption enrichment against
 PPI-disruption enrichment, both relative to gnomAD, using the same statistic and the same
-100,000-replicate bootstrap as Fig 5. (B) the per-variant density behind twelve of those
-samples. `--panels vignette` reduces panel A to the six disease groups plus the gnomAD
+100,000-replicate bootstrap as Fig 3. (b) the per-variant density behind twelve of those
+samples. `--panels vignette` reduces panel a to the six disease groups plus the gnomAD
 gradient.
 
 ### Robustness analyses
@@ -576,14 +576,14 @@ gradient.
 Two caches are required first. Both are built by Step 2 of the notebook.
 
 ```bash
-# Per-residue RSA and pLDDT over the benchmark complexes (panel A)
+# Per-residue RSA and pLDDT over the benchmark complexes (panel a)
 conda run -n ppi python src/analysis/build_residue_cache.py \
     --output datasets/annotations/residue_cache.pkl --workers 24 --force
 
 # TED and InterPro domain counts (panel C)
 conda run -n ppi python src/analysis/fetch_ted_domains.py
 
-# Per-residue disorder from AIUPred (panel B's structured-only strata, and
+# Per-residue disorder from AIUPred (panel b's structured-only strata, and
 # the disorder table cited in the text)
 conda run -n ppi python src/analysis/build_disorder_cache.py \
     --output datasets/annotations/disorder_cache.pkl --force
@@ -595,21 +595,22 @@ conda run -n ppi python src/analysis/disorder_stratification.py        # disorde
 conda run -n ppi python src/analysis/plddt_stratification.py           # local AF3 confidence
 conda run -n ppi python src/analysis/threshold_sensitivity.py
 conda run -n ppi python src/analysis/protein_class_stratification.py   # single- vs. multi-domain
+conda run -n ppi python src/analysis/calibration_stratification.py     # predicted vs. observed rate
 
-# Combined 3-row figure (panels A/B/C)
+# Combined 4-row figure (panels a/b/c/d)
 conda run -n ppi python src/analysis/combined_robustness_figure.py
 ```
 
 Output in `results/robustness/`: each script's own `*_auroc_by_class.png` +
-`.tsv`, plus `combined_robustness_by_class.png`.
+`.tsv`, plus `combined_robustness_by_class.pdf`.
 
-Panel A compares interface residues against surface and buried residues
+Panel a compares interface residues against surface and buried residues
 separately. Relative solvent accessibility is computed on the isolated chain and
 referenced to the Tien et al. 2013 theoretical maxima; a non-interface residue
 counts as surface at RSA >= 0.25 and buried below it. A fourth curve restricts
 the interface to residues with pLDDT >= 70.
 
-Panel B bins by the mean pLDDT over the mutation's two-hop contact
+Panel b bins by the mean pLDDT over the mutation's two-hop contact
 neighbourhood, which is the subgraph the model is given (`--scope local`, the
 default). `--scope complex` reproduces the earlier complex-wide mean. The two
 are only weakly related (Spearman 0.50) and they disagree: the complex mean puts
@@ -618,13 +619,23 @@ inverts once confidence is measured where the model reads it. The complex mean
 is also confounded with complex size, as low-mean complexes are about 55%
 longer.
 
-Panel C counts domains with `--domain-source`, which takes `ted` (the default,
+Panel c counts domains with `--domain-source`, which takes `ted` (the default,
 the structure-based TED parse of the AlphaFold models), `ipr_domain` (InterPro
 restricted to `?type=domain`) or `ipr_all` (`len(set(InterPro accessions))`).
 `ipr_all` counts Family, Conserved_site and Homologous_superfamily entries
 alongside Domain ones, so it calls only 13.8% of interactors single-domain
 against 27.1% for InterPro type=domain and 36.5% for TED, and two of its six strata rest on 250 and 54 of 300 fold
 curves. `fetch_ted_domains.py` prints the three side by side.
+
+Panel d leaves discrimination for calibration: it plots each stratum's observed
+disruption rate against the rate the model calls, where "calls" is the
+thresholded posterior (score >= 0.5), the same call `edgotypes.classify()` makes
+everywhere else in this study -- not the mean raw score, which answers a
+different question and would not match any fraction reported in the paper. Left
+panel groups by structural category, right panel by relative solvent
+accessibility; the dashed line is parity. Row identity, the prediction source
+and the per-row mean-across-folds score are exactly as in `interface_analysis.py`.
+Only two of the row's three grid slots are used, so the third is blank.
 
 Every summary `.tsv` carries `positive_rate`, the fraction of the stratum whose
 interaction is disrupted, and the pLDDT one also carries
@@ -646,7 +657,7 @@ importing it executes both the ROC generation and the separate ipTM analysis.
 Use the wrappers:
 
 ```bash
-conda run -n ppi python src/analysis/run_roc_comparison.py   # Fig 3, S3, S7
+conda run -n ppi python src/analysis/run_roc_comparison.py   # Fig 1, S3, S7
 conda run -n ppi python src/analysis/run_roc_ablation.py     # S3
 ```
 
@@ -670,4 +681,4 @@ conda run -n ppi python src/analysis/run_roc_ablation.py --include-prior-best
 Every other ablation arm uses `weights/MutPred-PPI_stability_pretrain.pt`, which is in the
 Zenodo weights bundle.
 
-Output: `results/gcv/roc_plots_with_variance/ablation_bar_sahni_fragoza_with_variance.png` → **S4**
+Output: `results/gcv/roc_plots_with_variance/ablation_bar_sahni_fragoza_with_variance.pdf` → **S4**

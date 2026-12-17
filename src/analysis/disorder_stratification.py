@@ -81,7 +81,8 @@ def plot_on_axes(axes, fold_curves, all_rows_group, show_titles: bool = True):
     summary_rows = []
 
     for ax, cls in zip(axes, (1, 2, 3)):
-        ax.plot([0, 1], [0, 1], "k--", lw=1, alpha=0.5)
+        ax.plot([0, 1], [0, 1], color=plot_style.GREY, linestyle="--", lw=0.6,
+                alpha=0.9, zorder=0)
 
         plot_entries = []
         for key in GROUPS:
@@ -112,14 +113,14 @@ def plot_on_axes(axes, fold_curves, all_rows_group, show_titles: bool = True):
             ax.fill_between(FPR_GRID, lo, hi, color=COLORS[key], alpha=0.15)
 
         if show_titles:
-            ax.set_title(CLASS_LABELS[cls], fontsize=10)
+            ax.set_title(CLASS_LABELS[cls], fontsize=7)
         ax.set_xlim(0, 1)
         ax.set_ylim(0, 1.05)
-        ax.grid(True, alpha=0.3)
-        ax.set_xlabel("False Positive Rate", fontsize=10)
+        ax.grid(False)
+        ax.set_xlabel("False Positive Rate", fontsize=7)
         if cls == 1:
-            ax.set_ylabel("True Positive Rate", fontsize=10)
-        ax.legend(loc="lower right", fontsize=8)
+            ax.set_ylabel("True Positive Rate", fontsize=7)
+        ax.legend(loc="lower right", fontsize=5.5, frameon=False)
 
     return summary_rows
 

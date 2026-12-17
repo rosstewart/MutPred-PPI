@@ -65,7 +65,11 @@ def run(args: argparse.Namespace) -> None:
     # sequence-only methods are. No NaN, no shrunken denominator.
     t = build_tensors(rows, args.dataset,
                       use_wt_emb=args.ablation in ("wt-emb", "megascale_all_wt-emb"),
-                      two_hop=args.two_hop)
+                      two_hop=args.two_hop,
+                      node_chain_flag=getattr(args, "node_chain_flag", False),
+                      node_plddt=getattr(args, "node_plddt", False),
+                      node_pca=getattr(args, "node_pca", None),
+                      residue_cache_path=getattr(args, "residue_cache", None))
 
     # train_fold walks the whole tensor list, not just the fold's indices, so it
     # must be handed dense lists. Every row is usable, so position is identity.
@@ -89,6 +93,10 @@ def run(args: argparse.Namespace) -> None:
     precomputed_diffs = (None if prefit_scaler is None
                          else prefit_scaler.transform(np.array(dense["mut_diff"])))
 
+    # Variant identity for the Phase C row weighting / ranking loss. Passed as
+    # plain labels; train_fold derives edgotype from the TRAINING rows only.
+    variant_ids = [f"{a}|{m}" for a, m in zip(rows["interactor"], rows["mutation"])]
+
     def _fit_predict_fold(train_df, test_df, *, fold, train_idx, test_idx,
                           gcv_seed, **_):
         # numpy arrays: train_fold fancy-indexes these with a GroupKFold result
@@ -103,13 +111,32 @@ def run(args: argparse.Namespace) -> None:
             ablation=args.ablation, seed=fold_seed,
             precomputed_diffs=precomputed_diffs,
             fuse_batch=args.fuse_batch,
+            num_gat_layers=getattr(args, "gat_layers", 2),
+            variant_ids=variant_ids,
+            loss_beta=getattr(args, "loss_beta", 0.0),
+            loss_alpha_edgetic=getattr(args, "loss_alpha_edgetic", 1.0),
+            loss_lambda=getattr(args, "loss_lambda", 0.0),
         )
         # train_fold returns predictions in the order of `te`, which is test_idx.
         return np.asarray(preds, dtype=float)
 
-    run_gcv(cfg, args,
-            result_stem=f"MutPredPPI_{cfg.name}_{args.ablation}",
-            fit_predict_fold=_fit_predict_fold)
+    stem = f"MutPredPPI_{cfg.name}_{args.ablation}"
+    if getattr(args, "tag", ""):
+        stem = f"{stem}_{args.tag}"
+
+    splits_loader = None
+    if getattr(args, "group_by", "complex") == "interactor":
+        from utils.gcv_common import make_interactor_splits
+        print("SPLIT: interactor-grouped (INTERNAL). A variant's partners "
+              "co-locate, so the edgetic metric is well-defined; C1/C2/C3 "
+              "degenerates and is NOT comparable to published numbers.", flush=True)
+
+        def splits_loader(_cfg, _rows, seed, n_folds):
+            return make_interactor_splits(_cfg, _rows, seed, n_folds=n_folds)
+
+    run_gcv(cfg, args, result_stem=stem, fit_predict_fold=_fit_predict_fold,
+            splits_loader=splits_loader,
+            dump_row_scores=getattr(args, "dump_row_scores", False))
 
 
 def _parse_args() -> argparse.Namespace:
@@ -155,6 +182,50 @@ def _parse_args() -> argparse.Namespace:
         help="Resume from an existing checkpoint, continuing after the last "
              "completed GCV seed (default: True).",
     )
+
+    # ── INTERNAL EXPERIMENTAL FLAGS ──────────────────────────────────────────
+    # Every default below reproduces the published behaviour exactly, including
+    # the result stem, so the publication pipeline is unaffected. None of these
+    # are used by any published command.
+    g = p.add_argument_group("internal experiments (non-default; not published)")
+    g.add_argument("--node-pca", type=int, default=None,
+                   help="Reduce the ProtT5 node block to N dims. Scalar node "
+                        "features are appended AFTER the reduction. NOTE: fitted "
+                        "transductively (build_tensors runs before fold splitting).")
+    g.add_argument("--node-plddt", action="store_true",
+                   help="Append per-residue AF3 pLDDT (scaled /100) as a node "
+                        "feature. Needs --residue-cache built for THIS dataset.")
+    g.add_argument("--node-chain-flag", action="store_true",
+                   help="Append a 0/1 chain-A/chain-B node feature.")
+    g.add_argument("--residue-cache", default=None,
+                   help="Per-residue cache for --node-plddt. The published cache "
+                        "covers sahni_fragoza only (35.8%% of rows on "
+                        "sahni_fragoza_varchamp_all), so pass one built from this "
+                        "dataset's rows table.")
+    g.add_argument("--gat-layers", type=int, default=2, choices=[1, 2],
+                   help="Number of GAT layers (default 2 = published).")
+    g.add_argument("--group-by", default="complex", choices=["complex", "interactor"],
+                   help="Fold grouping. 'complex' (default) = published, clusters "
+                        "on the concatenated complex sequence. 'interactor' groups "
+                        "on the interactor only, so a variant's partners co-locate "
+                        "-- required for an unconfounded edgetic readout.")
+    g.add_argument("--dump-row-scores", action="store_true",
+                   help="Also write {stem}_row_scores.csv.gz with per-row "
+                        "predictions, so edgetic and stratified metrics can be "
+                        "computed later without re-running.")
+    g.add_argument("--loss-beta", type=float, default=0.0,
+                   help="Row weight (1/n_partners)**beta. 0 = per-row (published), "
+                        "1 = per-variant, 0.5 = sqrt compromise.")
+    g.add_argument("--loss-alpha-edgetic", type=float, default=1.0,
+                   help="Extra weight on training-fold edgetic variants. Needed "
+                        "alongside --loss-beta, which otherwise demotes them.")
+    g.add_argument("--loss-lambda", type=float, default=0.0,
+                   help="Weight on the within-variant ranking hinge. >0 also "
+                        "switches to variant-grouped batching so a variant's "
+                        "partners share a batch.")
+    g.add_argument("--tag", default="",
+                   help="Suffix appended to the result stem, so experimental "
+                        "output can never collide with published artifacts.")
     return p.parse_args()
 
 
