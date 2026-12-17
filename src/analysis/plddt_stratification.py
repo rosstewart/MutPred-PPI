@@ -86,8 +86,14 @@ PLDDT_BINS = [
     ("medium", 70,   85),
     ("high",   85,  100),
 ]
-BIN_COLORS = {"low": "#d6604d", "medium": "#f4a582", "high": "#4393c3"}
+# One hue, light to dark with increasing confidence. This was a
+# red-salmon-blue diverging scale, which reads as two opposed groups
+# rather than as the ordered variable it encodes.
+BIN_COLORS = dict(zip(("low", "medium", "high"),
+                      plot_style.sequential("#0059a0", 3, light=0.55)))
 BIN_LABELS = {"low": "Low (<70)", "medium": "Medium (70–85)", "high": "High (≥85)"}
+#: Panel-sized forms, for the in-panel AUC key in the combined figure.
+SHORT_BIN_LABELS = {"low": "Low", "medium": "Medium", "high": "High"}
 
 DISORDER_CACHE = str(ANNOTATIONS_DIR / "disorder_cache.pkl")
 RESIDUE_CACHE = str(ANNOTATIONS_DIR / "residue_cache.pkl")
@@ -353,11 +359,17 @@ SUMMARY_COLUMNS = (
 )
 
 
-def plot_on_axes(axes, fold_curves, all_rows_bin, show_titles: bool = True):
+def plot_on_axes(axes, fold_curves, all_rows_bin, show_titles: bool = True,
+                 compact=False):
     """Draw the 3-panel (C1/C2/C3) pLDDT-bin ROC comparison onto pre-supplied axes.
 
     Returns summary_rows (list[str]) for the TSV output.
     """
+    # `compact`: inside the combined robustness figure the panels are
+    # 31 mm square and there is no key column, so each panel carries its
+    # own two-line entries -- group name, then AUC +- s.e.m. The sample
+    # sizes are in the figure caption.
+
     bin_names = [b for b, *_ in PLDDT_BINS]
     class_labels = CLASS_LABELS
 
@@ -366,7 +378,8 @@ def plot_on_axes(axes, fold_curves, all_rows_bin, show_titles: bool = True):
 
     summary_rows = []
     for ax, cls in zip(axes, (1, 2, 3)):
-        ax.plot([0, 1], [0, 1], "k--", lw=1, alpha=0.5)
+        ax.plot([0, 1], [0, 1], color=plot_style.GREY, linestyle="--", lw=0.6,
+                alpha=0.9, zorder=0)
 
         # Compute all curves first, then sort legend by AUC descending
         plot_entries = []
@@ -407,23 +420,48 @@ def plot_on_axes(axes, fold_curves, all_rows_bin, show_titles: bool = True):
         plot_entries.sort(reverse=True, key=lambda e: e[0])
         for (mean_auc, bin_name, color, mean_tpr, lo_tpr, hi_tpr, sem_auc,
              n_variants, _) in plot_entries:
-            label = (f"{BIN_LABELS[bin_name]}\n"
-                     f"(n={n_variants:,}, AUC={mean_auc:.3f}±{sem_auc:.3f})")
-            ax.plot(FPR_GRID, mean_tpr, color=color, lw=2, label=label)
+            name = BIN_LABELS[bin_name]
+            lbl = (f"{BIN_LABELS[bin_name]}\n{mean_auc:.3f}±{sem_auc:.3f}"
+                   if compact else
+                   f"{name}\n(n={n_variants:,}, "
+                   f"AUC={mean_auc:.3f}±{sem_auc:.3f})")
+            ax.plot(FPR_GRID, mean_tpr, color=color, lw=1.0, label=lbl)
             ax.fill_between(FPR_GRID, lo_tpr, hi_tpr, color=color, alpha=0.15)
 
         # In the combined figure only the top row is labelled: the C1/C2/C3
         # columns are shared across all three panels, so repeating the
         # titles on every row is noise.
         if show_titles:
-            ax.set_title(class_labels[cls], fontsize=10)
+            ax.set_title(class_labels[cls], fontsize=7)
         ax.set_xlim(0, 1)
-        ax.set_ylim(0, 1.05)
-        ax.grid(True, alpha=0.3)
-        ax.set_xlabel("False Positive Rate", fontsize=10)
+        ax.set_ylim(0, 1)
+        # Both axes are rates on [0, 1]; a square box keeps the chance
+        # diagonal at 45 degrees, as in the main ROC figures.
+        ax.set_aspect("equal", adjustable="box")
+        ax.grid(False)
+        ax.set_xlabel("False Positive Rate", fontsize=7)
         if cls == 1:
-            ax.set_ylabel("True Positive Rate", fontsize=10)
-        ax.legend(loc="lower right", fontsize=8)
+            ax.set_ylabel("True Positive Rate", fontsize=7)
+        if compact:
+            # The panels abut, so the "1.00" of one lands on the "0.00" of the
+            # next and the pair prints as "1.0000". The shared edge keeps its
+            # tick; only the label goes.
+            _t = [0.0, 0.25, 0.5, 0.75, 1.0]
+            _l = ["0.00", "0.25", "0.50", "0.75", "1.00"]
+            ax.set_xticks(_t)
+            ax.set_xticklabels(_l if cls == 3 else _l[:-1] + [""], fontsize=6)
+        if not compact:
+            ax.legend(loc="lower right", fontsize=5.5, frameon=False)
+        else:
+            # Two lines per entry -- name, then AUC +- s.e.m. On one line the
+            # pair is wider than a 31 mm panel; stacked it is as wide as the
+            # longer of the two. Opaque white, no border: these sit over the
+            # steep part of the curves near the origin.
+            ax.legend(loc="lower right", fontsize=5.0, frameon=True,
+                      framealpha=1.0, edgecolor="none", facecolor="white",
+                      handlelength=0.8, handletextpad=0.25,
+                      labelspacing=0.3, borderaxespad=0.15, borderpad=0.25)
+
 
     return summary_rows
 

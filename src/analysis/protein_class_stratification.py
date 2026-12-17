@@ -102,8 +102,14 @@ MIN_N         = 5
 from analysis.gcv_curves import FPR_GRID, N_SEM_DIVISOR  # noqa: E402  (single definition)
 
 GROUPS  = ["single", "multi"]
-COLORS  = {"single": "#1a9641", "multi": "#a6d96a"}
+# A light/dark magenta pair. Two greens differing only in lightness are
+# hard to separate, and the blue rows of the combined figure already
+# carry the blue end of the palette.
+COLORS  = dict(zip(("single", "multi"),
+                   plot_style.sequential("#882255", 2, light=0.45)))
 LABELS  = {"single": "Single-domain", "multi": "Multi-domain"}
+#: Panel-sized forms, for the in-panel AUC key in the combined figure.
+SHORT_LABELS = {"single": "Single", "multi": "Multi"}
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -210,17 +216,24 @@ SUMMARY_COLUMNS = (
 )
 
 
-def plot_on_axes(axes, fold_curves, all_rows_by_grp, show_titles: bool = True):
+def plot_on_axes(axes, fold_curves, all_rows_by_grp, show_titles: bool = True,
+                 compact=False):
     """Draw the 3-panel (C1/C2/C3) single-vs-multi-domain ROC comparison onto
     pre-supplied axes. Returns summary_rows (list[str]) for the TSV output.
     """
+    # `compact`: inside the combined robustness figure the panels are
+    # 31 mm square and there is no key column, so each panel carries its
+    # own two-line entries -- group name, then AUC +- s.e.m. The sample
+    # sizes are in the figure caption.
+
     class_labels = CLASS_LABELS
 
     labels = row_perturbation_labels()
 
     summary_rows = []
     for ax, cls in zip(axes, (1, 2, 3)):
-        ax.plot([0, 1], [0, 1], "k--", lw=1, alpha=0.5)
+        ax.plot([0, 1], [0, 1], color=plot_style.GREY, linestyle="--", lw=0.6,
+                alpha=0.9, zorder=0)
         plot_entries = []
 
         for grp in GROUPS:
@@ -248,22 +261,48 @@ def plot_on_axes(axes, fold_curves, all_rows_by_grp, show_titles: bool = True):
 
         plot_entries.sort(reverse=True, key=lambda e: e[0])
         for mean_auc, grp, color, mean_tpr, lo_tpr, hi_tpr, sem_auc, n_variants, _ in plot_entries:
-            label = (f"{LABELS[grp]}\n"
-                     f"(n={n_variants:,}, AUC={mean_auc:.3f}±{sem_auc:.3f})")
-            ax.plot(FPR_GRID, mean_tpr, color=color, lw=2, label=label)
+            name = LABELS[grp]
+            lbl = (f"{LABELS[grp]}\n{mean_auc:.3f}±{sem_auc:.3f}"
+                   if compact else
+                   f"{name}\n(n={n_variants:,}, "
+                   f"AUC={mean_auc:.3f}±{sem_auc:.3f})")
+            ax.plot(FPR_GRID, mean_tpr, color=color, lw=1.0, label=lbl)
             ax.fill_between(FPR_GRID, lo_tpr, hi_tpr, color=color, alpha=0.15)
 
         # In the combined figure only the top row is labelled: the C1/C2/C3
         # columns are shared across all three panels, so repeating the
         # titles on every row is noise.
         if show_titles:
-            ax.set_title(class_labels[cls], fontsize=10)
-        ax.set_xlim(0, 1); ax.set_ylim(0, 1.05)
-        ax.grid(True, alpha=0.3)
-        ax.set_xlabel("False Positive Rate", fontsize=10)
+            ax.set_title(class_labels[cls], fontsize=7)
+        ax.set_xlim(0, 1)
+        ax.set_ylim(0, 1)
+        # Both axes are rates on [0, 1]; a square box keeps the chance
+        # diagonal at 45 degrees, as in the main ROC figures.
+        ax.set_aspect("equal", adjustable="box")
+        ax.grid(False)
+        ax.set_xlabel("False Positive Rate", fontsize=7)
         if cls == 1:
-            ax.set_ylabel("True Positive Rate", fontsize=10)
-        ax.legend(loc="lower right", fontsize=8)
+            ax.set_ylabel("True Positive Rate", fontsize=7)
+        if compact:
+            # The panels abut, so the "1.00" of one lands on the "0.00" of the
+            # next and the pair prints as "1.0000". The shared edge keeps its
+            # tick; only the label goes.
+            _t = [0.0, 0.25, 0.5, 0.75, 1.0]
+            _l = ["0.00", "0.25", "0.50", "0.75", "1.00"]
+            ax.set_xticks(_t)
+            ax.set_xticklabels(_l if cls == 3 else _l[:-1] + [""], fontsize=6)
+        if not compact:
+            ax.legend(loc="lower right", fontsize=5.5, frameon=False)
+        else:
+            # Two lines per entry -- name, then AUC +- s.e.m. On one line the
+            # pair is wider than a 31 mm panel; stacked it is as wide as the
+            # longer of the two. Opaque white, no border: these sit over the
+            # steep part of the curves near the origin.
+            ax.legend(loc="lower right", fontsize=5.0, frameon=True,
+                      framealpha=1.0, edgecolor="none", facecolor="white",
+                      handlelength=0.8, handletextpad=0.25,
+                      labelspacing=0.3, borderaxespad=0.15, borderpad=0.25)
+
 
     return summary_rows
 

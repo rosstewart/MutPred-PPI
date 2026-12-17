@@ -24,8 +24,8 @@ import pickle
 import numpy as np
 import matplotlib
 from analysis import edgotypes, plot_style
-from analysis import plot_style
-from analysis.plot_style import SAVE_DPI
+from analysis.plot_style import (
+    GREY, MAX_HEIGHT, SAVE_DPI, WIDTH_2COL, panel_label)
 plot_style.apply()   # shared rcParams + Agg backend
 import matplotlib.pyplot as plt
 
@@ -178,19 +178,23 @@ def calc_enrichment(f_obs, f_ref):
 
 # ── Main ───────────────────────────────────────────────────────────────────────
 
-def main():
-    global DATA_DIR, _DEMO_STAMP
+def main(argv=None):
+    global DATA_DIR, OUT_DIR, _DEMO_STAMP
 
     p = argparse.ArgumentParser()
     p.add_argument("--n-bootstrap", type=int, default=10_000)
     p.add_argument("--data-dir", default=None,
                    help=f"classified stratum tables (default: {DATA_DIR})")
+    p.add_argument("--outdir", default=None,
+                   help=f"figure and table output (default: {OUT_DIR})")
     p.add_argument("--demo-tier", action="store_true",
                    help="stamp the figure as coming from the Sahni+Fragoza "
                         "demonstration model")
-    args = p.parse_args()
+    args = p.parse_args(argv)
     if args.data_dir:
         DATA_DIR = args.data_dir
+    if args.outdir:
+        OUT_DIR = args.outdir
     _DEMO_STAMP = args.demo_tier
 
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -252,14 +256,38 @@ def main():
     groups_in_order = [(gkey, label, color) for gkey, _, label, color in GROUPS
                        if gkey in group_data]
 
+    def _strip_repo(lbl):
+        import re as _re
+        return _re.sub(r"\s*\((ClinVar|COSMIC|HGMD|gnomAD)\)\s*", " ", lbl).strip()
+
+    _REPO_OF_KEY = (("clinvar", "ClinVar"), ("cosmic", "COSMIC"),
+                    ("hgmd", "HGMD"), ("gnomad", "gnomAD"),
+                    ("ndd", "NDD"), ("asd", "ASD"))
+
+    def _repo_of(gkey):
+        for prefix, name in _REPO_OF_KEY:
+            if gkey.startswith(prefix):
+                return name
+        return ""
+
     x_ticks = []
     x_labels = []
+    x_repos = []
     x_separator_positions = []
     x_pos = 0
     for i, (gkey, label, color) in enumerate(groups_in_order):
         n = len(group_data[gkey])
         x_ticks.append(x_pos)
-        x_labels.append(f"{label}\n(n={n:,})")
+        # One line, not three. The tick labels are set upright (see below),
+        # and a multi-line label rotated 90 degrees lays its lines out side by
+        # side, so a three-line label takes three columns and overruns its
+        # neighbours at the printed width.
+        # The repository is carried by the bracketed headers along the top,
+        # as in the main enrichment figure, so it is not repeated here: at
+        # 5 pt upright these labels set the height of the whole label band,
+        # and "(gnomAD)" in every one of six labels bought nothing.
+        x_labels.append(f"{_strip_repo(label)} (n={n:,})".replace("\n", " "))
+        x_repos.append(_repo_of(gkey))
         if gkey in SEPARATOR_AFTER and i < len(groups_in_order) - 1:
             x_separator_positions.append(x_pos + 0.5)
             x_pos += 1.5
@@ -271,10 +299,15 @@ def main():
     bar_w = 0.8 / n_thresh  # total bar width = 0.8, split across thresholds
     offsets = np.linspace(-0.4 + bar_w / 2, 0.4 - bar_w / 2, n_thresh)
 
-    fig, axes = plt.subplots(2, 1, figsize=(max(len(groups_in_order) * 1.1, 16), 10),
+    # Drawn at the size it prints at: the full 183 mm column, inside the
+    # 170 mm page maximum.
+    # Height comes from fit_stacked_panels below, which gives each panel the
+    # same ENRICH_PANEL_H as every other enrichment figure; this is only the
+    # starting guess for the first draw.
+    fig, axes = plt.subplots(2, 1, figsize=(WIDTH_2COL, MAX_HEIGHT * 0.88),
                               gridspec_kw={"hspace": 0, "height_ratios": [1, 1]})
 
-    comp_names = ["Quasi-Null", "Edgetic"]
+    comp_names = ["Quasi-null", "Edgetic"]
     comp_indices = [0, 1]  # indices into the (QN, E, QWT) axis
 
     for pi, (comp_idx, comp_name) in enumerate(zip(comp_indices, comp_names)):
@@ -293,27 +326,59 @@ def main():
                 p16 = float(np.percentile(vals, 16))
                 p84 = float(np.percentile(vals, 84))
                 xp = x_ticks[xi] + offsets[ti]
-                edgecolor = "black" if threshold == 0.5 else "none"
-                lw = 1.2 if threshold == 0.5 else 0.0
-                ax.bar(xp, median, width=bar_w * 0.92, color=t_color,
-                       edgecolor=edgecolor, linewidth=lw, alpha=alpha)
-                ax.errorbar(xp, median, yerr=[[median - p16], [p84 - median]],
-                            fmt="none", ecolor="black", capsize=1.5, linewidth=0.8, alpha=0.35)
+                # A dot per threshold over its 16th-84th percentile line, not a
+                # bar with an error bar: the journal does not accept a single
+                # summary value drawn with an error bar, and offers a dot plot
+                # as the alternative. Nine boxes per group would be 0.5 mm wide
+                # at this scale, so a dot plot is also the only legible option.
+                # The median and the interval are the same numbers the bar and
+                # its whisker carried.
+                # Drawn boldly on purpose. The first version used 1.5 pt
+                # markers over 0.5 pt lines at 55% opacity, which at the
+                # printed width was far fainter than the solid bars it
+                # replaced and left the panel unreadable. The marks carry the
+                # same numbers; only their weight has changed.
+                ax.plot([xp, xp], [p16, p84], color=t_color, lw=1.1,
+                        alpha=0.85, solid_capstyle="butt", zorder=2)
+                ax.plot([xp], [median], marker="o", markersize=2.4,
+                        color=t_color, markeredgewidth=0.35,
+                        markeredgecolor="black" if threshold == 0.5 else "none",
+                        alpha=1.0, zorder=3)
 
         # Reference line
-        ax.axhline(0, color="black", linewidth=1.5, linestyle="--", alpha=0.7)
+        ax.axhline(0, color="black", linewidth=0.5, linestyle="--", alpha=0.8,
+                   zorder=1)
 
         # Separator lines
         for sep_x in x_separator_positions:
-            ax.axvline(sep_x, color="gray", linewidth=0.8, linestyle=":", alpha=0.5)
+            ax.axvline(sep_x, color=GREY, linewidth=0.4, linestyle=":",
+                       alpha=0.6, zorder=0)
 
-        ax.set_ylabel(f"{comp_name} Enrichment", fontsize=14, fontweight="bold")
+        ax.set_ylabel(f"{comp_name} enrichment", fontsize=7)
         ax.set_xticks(x_ticks)
         ax.set_ylim([-1, 1.05])
-        ax.tick_params(axis="y", labelsize=12)
-        ax.grid(axis="y", alpha=0.3, linewidth=0.8)
+        ax.tick_params(axis="y", labelsize=6)
+        # Background gridlines are on the journal's list of things to avoid.
+        ax.grid(False)
 
         if pi == 0:
+            # Bracketed repository headers, as in the main enrichment figure.
+            # The repository used to be repeated in all 39 tick labels, and at
+            # 5 pt upright those labels set the height of the whole label
+            # band; naming each repository once here says the same thing in a
+            # fraction of the space.
+            run_start = 0
+            for k in range(len(x_repos) + 1):
+                if k == len(x_repos) or x_repos[k] != x_repos[run_start]:
+                    mid = (x_ticks[run_start] + x_ticks[k - 1]) / 2
+                    ax.text(mid, 0.93, x_repos[run_start],
+                            ha="center", va="bottom", fontsize=6,
+                            fontweight="bold",
+                            bbox=dict(boxstyle="round,pad=0.2",
+                                      facecolor="white", alpha=0.9,
+                                      edgecolor=GREY, linewidth=0.4),
+                            transform=ax.get_xaxis_transform())
+                    run_start = k
             # Legend for thresholds: blue (permissive) → grey (reference) → red (stringent)
             handles = [plt.Rectangle((0, 0), 1, 1,
                                      facecolor=THRESHOLD_COLORS[t],
@@ -322,32 +387,45 @@ def main():
                                      linewidth=1.2 if t == 0.5 else 0.0)
                        for t in THRESHOLDS]
             labels = [f"t={t:.1f}" + (" (ref)" if t == 0.5 else "") for t in THRESHOLDS]
+            # Above the axes, not inside the top-right corner, where it ran
+            # into the repository headers.
             ax.legend(handles, labels,
                       title="Threshold  (low t = permissive; high t = stringent)",
-                      loc="upper right", fontsize=8,
-                      title_fontsize=8, ncol=9, framealpha=0.9)
+                      loc="lower center", bbox_to_anchor=(0.5, 1.01),
+                      fontsize=5, title_fontsize=5,
+                      ncol=9, frameon=False, handlelength=1.0,
+                      handletextpad=0.3, columnspacing=0.8)
             ax.set_xticklabels([])
             ax.tick_params(axis="x", which="both", bottom=False, top=False)
             ax.set_yticks([-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1.0])
             ax.spines["bottom"].set_visible(False)
-            ax.text(-0.035, 0.99, "(A)", transform=ax.transAxes,
-                    fontsize=16, fontweight="bold", va="top", ha="right")
+            # Lowercase, 8 pt bold -- the journal's panel-label spec.
+            panel_label(ax, "a", x=-0.05, y=0.99)
         else:
-            ax.set_xticklabels(x_labels, rotation=45, ha="right", fontsize=11)
+            # Tilted at 45 degrees, which reads far more easily than upright.
+            # The clearance that matters for parallel rotated baselines is the
+            # perpendicular gap between neighbours, not the horizontal reach
+            # of each label: at about 4 mm per group that is 4*sin45 = 2.8 mm
+            # against a 1.8 mm line height at 5 pt, so they do not collide.
+            # It also costs only sin45 of the label length in height, where
+            # upright cost the full length.
+            ax.set_xticklabels(x_labels, rotation=45, ha="right",
+                               va="top", fontsize=5,
+                               rotation_mode="anchor")
             ax.set_yticks([-1.0, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1.0])
             ax.spines["top"].set_visible(False)
-            ax.text(-0.035, 0.99, "(B)", transform=ax.transAxes,
-                    fontsize=16, fontweight="bold", va="top", ha="right")
+            panel_label(ax, "b", x=-0.05, y=0.99, va="top")
 
         ax.set_xlim(x_ticks[0] - 0.8, x_ticks[-1] + 0.8)
 
     plt.subplots_adjust(hspace=0)
+    plot_style.fit_stacked_panels(fig, list(axes))
+    plot_style.panel_divider(fig, axes[0], axes[1])
 
     out_png = os.path.join(OUT_DIR, "threshold_sensitivity.png")
     if _DEMO_STAMP:
-        plot_style.demo_stamp(plt.gcf())
-    plt.savefig(out_png, dpi=SAVE_DPI, bbox_inches="tight")
-    print(f"Saved: {out_png}")
+        plot_style.demo_stamp(fig)
+    print(f"Saved: {plot_style.save(fig, out_png, bbox_inches=None)}")
 
 
 if __name__ == "__main__":

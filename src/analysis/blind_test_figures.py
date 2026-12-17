@@ -1,10 +1,15 @@
 #!/usr/bin/env python
+import argparse
 import numpy as np
 import matplotlib.pyplot as plt
+from analysis import plot_style
+from analysis.plot_style import GREY, METHOD_COLORS, WIDTH_2COL, panel_label
 from analysis.gcv_curves import class_roc_auc
 import glob
 import os
 import re
+
+plot_style.apply()   # shared rcParams + Agg backend
 
 # --- repo-relative path resolution (see src/paths.py) ---
 from paths import VARCHAMP_BLIND_TEST_DIR  # noqa: E402
@@ -13,8 +18,24 @@ from utils.blind_test_common import load_class_arrays  # noqa: E402
 WORKING_DIR = str(VARCHAMP_BLIND_TEST_DIR)
 SAVE_PLOTS = True
 SAVE_DIR = os.path.join(WORKING_DIR, "roc_plots")
-FIGURE_DPI = 100
-SAVE_DPI = 300
+FIGURE_DPI = plot_style.FIGURE_DPI
+SAVE_DPI = plot_style.SAVE_DPI
+
+# Drawn at the width it prints at -- the full 183 mm column -- so the type size
+# set in plot_style is the size a reader sees. These figures used to be drawn
+# 18 in wide and shrunk by the typesetter, which took 9 pt legends to 3.6 pt.
+#: ROC panels are drawn square -- both axes are rates on [0, 1], so a
+#: wider-than-tall box tilts the chance diagonal off 45 degrees. The axes
+#: carry set_aspect('equal'); these heights are chosen so the square box
+#: fills the width rather than leaving gaps between the panels.
+FIGSIZE_3PANEL = (WIDTH_2COL, WIDTH_2COL / 3.0 * 0.92 + 0.60 + 0.30)
+#: plot_comparison draws a 12-entry legend below each panel, so it needs the
+#: extra height. The training-set comparison has two entries and keeps the
+#: legend inside, where it covers nothing.
+FIGSIZE_3PANEL_LEGEND_BELOW = (WIDTH_2COL, WIDTH_2COL / 3.0 * 0.92 + 1.45 + 0.60)
+FONTSIZE_AXIS = 7
+FONTSIZE_TITLE = 7
+FONTSIZE_LEGEND = 5.5
 
 METHOD_DISPLAY_NAMES = {
     # VarChAMP blind test method keys (train=sahni_fragoza_mapped090826,
@@ -34,22 +55,15 @@ METHOD_DISPLAY_NAMES = {
     "MutPred2 (varchamp_blind_test)":                                     "MutPred2",
 }
 
-COLORS = {
-    # Matching roc_plots.py GCV figure colors exactly
-    "MutPred-PPI":              "#1f77b4",  # blue
-    "MutPred-PPI (Sahni only)": "#7b3294",  # dark purple (S2 only, distinct from all main-fig methods)
-    "eSIG-Net":                 "#9467bd",  # purple
-    "SWING (Blind-Test)":       "#ff7f0e",  # orange
-    "SWING (Test Pretrain)":    "#d62728",  # red
-    "MutPPI":                   "#17becf",  # teal
-    "MutPPI+":                  "#bcbd22",  # yellow-green
-    "MutPred2":                 "#2ca02c",  # green
-    "PPLM (seq diff)":          "#4b5563",  # dark gray
-    "PPLM (site diff)":         "#762a83",  # dark purple
-    "MINT (seq diff)":          "#66c2a5",  # light green
-    "MINT (site diff)":         "#1b7837",  # dark green
-    "SAAMBE-3D":                "#8c564b",  # brown
-}
+# One palette for the whole paper: analysis.plot_style.METHOD_COLORS, which
+# the cross-validation figure reads too. The previous map was a copy of that
+# figure's old tab10 colours, kept in step by hand, and it put SWING (Test
+# Pretrain) in red beside MutPred2 in green -- the red/green pair the journal
+# asks authors to avoid.
+COLORS = dict(METHOD_COLORS)
+#: Only this figure draws the Sahni-only model, so its colour is local. Dark
+#: blue: it is the same method as MutPred-PPI (red), trained on less data.
+COLORS["MutPred-PPI (Sahni only)"] = "#0059a0"
 
 LINE_STYLES = {
     # Fixed (non-GCV) predictors — dashed or dotted to distinguish from trained models
@@ -57,6 +71,9 @@ LINE_STYLES = {
     "SAAMBE-3D": "--",  # dashed
     "MutPPI":    "--",
     "MutPPI+":   "--",
+    # The two SWING variants share one amber in the shared palette, so the
+    # pretrained one is dash-dotted. Same rule as roc_plots.py.
+    "SWING (Test Pretrain)": "-.",
 }
 
 # Training-set comparison: all-trained MutPred-PPI models on VarChAMP blind test (no 10-fold)
@@ -123,7 +140,7 @@ def load_method_data(method_name, directory):
 
 
 def plot_comparison(methods_data, save_name="roc_varchamp_blind_test.png"):
-    fig, axes = plt.subplots(1, 3, figsize=(18, 6), dpi=FIGURE_DPI)
+    fig, axes = plt.subplots(1, 3, figsize=FIGSIZE_3PANEL_LEGEND_BELOW)
     class_labels = ["Class One", "Class Two", "Class Three"]
 
     for class_idx, c in enumerate([1, 2, 3]):
@@ -152,7 +169,7 @@ def plot_comparison(methods_data, save_name="roc_varchamp_blind_test.png"):
                 continue
 
             color = COLORS.get(display, "#333333")
-            lw = 2.5 if "MutPred-PPI" == display else 2
+            lw = 1.2 if "MutPred-PPI" == display else 0.9
             ls = LINE_STYLES.get(display, "-")
             auc_list.append((roc_auc, display, color, len(y_scores), ls, lw, fpr, tpr))
 
@@ -161,35 +178,52 @@ def plot_comparison(methods_data, save_name="roc_varchamp_blind_test.png"):
         for roc_auc, display, color, n, ls, lw, fpr, tpr in auc_list:
             ax.plot(fpr, tpr, color=color, lw=lw, linestyle=ls, alpha=0.85)
 
-        ax.plot([0, 1], [0, 1], "k--", lw=1.5, alpha=0.5)
+        # Grey: the diagonal is a reference line, not a method.
+        ax.plot([0, 1], [0, 1], color=GREY, linestyle="--", lw=0.6,
+                alpha=0.9, zorder=0)
 
         legend_labels  = [f"{name} (n={n}, AUC={a:.3f})" for a, name, _, n, _, _, _, _ in auc_list]
         legend_handles = [plt.Line2D([0], [0], color=col, lw=lw, linestyle=ls)
                           for _, _, col, _, ls, lw, _, _ in auc_list]
 
         ax.set_xlim([0.0, 1.0])
-        ax.set_ylim([0.0, 1.05])
-        ax.set_xlabel("False Positive Rate", fontsize=12)
+        ax.set_ylim([0.0, 1.02])
+        # Square box: both axes are rates on [0, 1], so the chance diagonal
+        # should sit at 45 degrees.
+        ax.set_aspect('equal', adjustable='box')
+        ax.set_xticks([0, 0.25, 0.5, 0.75, 1.0])
+        ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+        ax.set_xlabel("False Positive Rate", fontsize=FONTSIZE_AXIS)
         if class_idx == 0:
-            ax.set_ylabel("True Positive Rate", fontsize=12)
-        ax.set_title(class_labels[class_idx], fontsize=13)
-        ax.grid(True, alpha=0.3)
-        ax.legend(legend_handles, legend_labels, loc="lower right", fontsize=9)
+            ax.set_ylabel("True Positive Rate", fontsize=FONTSIZE_AXIS)
+        ax.set_title(class_labels[class_idx], fontsize=FONTSIZE_TITLE)
+        # Background gridlines are on the journal's list of things to avoid.
+        ax.grid(False)
+        panel_label(ax, "abc"[class_idx])
+        # Below the axes, not inside them (editorial row 41): a twelve-entry
+        # block at 5.5 pt covers the low-FPR corner, which is the part of the
+        # curve the comparison turns on. Entries stay in descending AUC order.
+        ax.legend(legend_handles, legend_labels, loc="upper center",
+                  bbox_to_anchor=(0.5, -0.18),
+                  fontsize=FONTSIZE_LEGEND, frameon=False,
+                  handlelength=1.6, handletextpad=0.4,
+                  labelspacing=0.22, borderaxespad=0.0)
 
-    plt.tight_layout()
+    plt.tight_layout(pad=0.4, w_pad=0.8)
 
     if SAVE_PLOTS:
         os.makedirs(SAVE_DIR, exist_ok=True)
         save_path = os.path.join(SAVE_DIR, save_name)
-        plt.savefig(save_path, dpi=SAVE_DPI, bbox_inches="tight")
-        print(f"Saved: {save_path}")
+        # Vector PDF is the figure of record; the PNG beside it keeps the
+        # figures/ symlinks and the reproduce-all notebook working.
+        print(f"Saved: {plot_style.save(fig, save_path)}")
 
     plt.show()
 
 
 def plot_training_set_comparison(methods_data, save_name="roc_varchamp_blind_test_training_comparison.png"):
     """S2: compare sahni-only vs sahni+fragoza model on VarChAMP blind test."""
-    fig, axes = plt.subplots(1, 3, figsize=(18, 6), dpi=FIGURE_DPI)
+    fig, axes = plt.subplots(1, 3, figsize=FIGSIZE_3PANEL)
     # Panel titles name the class only; what C1/C2/C3 mean belongs in the
     # caption, not repeated three times across the top of the figure.
     class_labels = ["Class One", "Class Two", "Class Three"]
@@ -214,7 +248,7 @@ def plot_training_set_comparison(methods_data, save_name="roc_varchamp_blind_tes
                 continue
 
             color = COLORS.get(display, "#333333")
-            lw = 2.5
+            lw = 1.2
             ls = "-" if "Sahni only" not in display else "--"
             auc_list.append((roc_auc, display, color, len(y_scores), ls, lw, fpr, tpr))
 
@@ -223,28 +257,45 @@ def plot_training_set_comparison(methods_data, save_name="roc_varchamp_blind_tes
         for roc_auc, display, color, n, ls, lw, fpr, tpr in auc_list:
             ax.plot(fpr, tpr, color=color, lw=lw, linestyle=ls, alpha=0.85)
 
-        ax.plot([0, 1], [0, 1], "k--", lw=1.5, alpha=0.5)
+        # Grey: the diagonal is a reference line, not a method.
+        ax.plot([0, 1], [0, 1], color=GREY, linestyle="--", lw=0.6,
+                alpha=0.9, zorder=0)
 
         legend_labels  = [f"{name} (n={n}, AUC={a:.3f})" for a, name, _, n, _, _, _, _ in auc_list]
         legend_handles = [plt.Line2D([0], [0], color=col, lw=lw, linestyle=ls)
                           for _, _, col, _, ls, lw, _, _ in auc_list]
 
         ax.set_xlim([0.0, 1.0])
-        ax.set_ylim([0.0, 1.05])
-        ax.set_xlabel("False Positive Rate", fontsize=12)
+        ax.set_ylim([0.0, 1.02])
+        # Square box: both axes are rates on [0, 1], so the chance diagonal
+        # should sit at 45 degrees.
+        ax.set_aspect('equal', adjustable='box')
+        ax.set_xticks([0, 0.25, 0.5, 0.75, 1.0])
+        ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
+        ax.set_xlabel("False Positive Rate", fontsize=FONTSIZE_AXIS)
         if class_idx == 0:
-            ax.set_ylabel("True Positive Rate", fontsize=12)
-        ax.set_title(class_labels[class_idx], fontsize=13)
-        ax.grid(True, alpha=0.3)
-        ax.legend(legend_handles, legend_labels, loc="lower right", fontsize=9)
+            ax.set_ylabel("True Positive Rate", fontsize=FONTSIZE_AXIS)
+        ax.set_title(class_labels[class_idx], fontsize=FONTSIZE_TITLE)
+        # Background gridlines are on the journal's list of things to avoid.
+        ax.grid(False)
+        panel_label(ax, "abc"[class_idx])
+        # Below the panel, like every other ROC legend in the paper. These
+        # two labels are wider than the square axes box, so inside the plot
+        # they ran over the tick labels.
+        ax.legend(legend_handles, legend_labels, loc="upper center",
+                  bbox_to_anchor=(0.5, -0.18),
+                  fontsize=FONTSIZE_LEGEND, frameon=False,
+                  handlelength=1.6, handletextpad=0.4,
+                  labelspacing=0.22, borderaxespad=0.0)
 
-    plt.tight_layout()
+    plt.tight_layout(pad=0.4, w_pad=0.8)
 
     if SAVE_PLOTS:
         os.makedirs(SAVE_DIR, exist_ok=True)
         save_path = os.path.join(SAVE_DIR, save_name)
-        plt.savefig(save_path, dpi=SAVE_DPI, bbox_inches="tight")
-        print(f"Saved: {save_path}")
+        # Vector PDF is the figure of record; the PNG beside it keeps the
+        # figures/ symlinks and the reproduce-all notebook working.
+        print(f"Saved: {plot_style.save(fig, save_path)}")
 
     plt.show()
 
@@ -315,5 +366,17 @@ def run_analysis():
     return all_data
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    """`--outdir` writes the figures somewhere other than results/."""
+    global SAVE_DIR
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--outdir", default=SAVE_DIR,
+                    help="directory for the figure files (default: %(default)s)")
+    args = ap.parse_args(argv)
+    SAVE_DIR = args.outdir
     run_analysis()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

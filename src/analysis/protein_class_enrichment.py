@@ -21,9 +21,12 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+import argparse
+
 import matplotlib
 from analysis import plot_style
-from analysis.plot_style import SAVE_DPI
+from analysis.plot_style import (
+    GREY, MAX_HEIGHT, SAVE_DPI, WIDTH_2COL, bootstrap_box, panel_label)
 plot_style.apply()   # shared rcParams + Agg backend
 import matplotlib.pyplot as plt
 import numpy as np
@@ -103,14 +106,19 @@ CLASS_X_LABELS = {
     "metabolic_enzyme":       "Metabolic\nEnzyme",
 }
 
+# Seven hues, checked for colour-vision separation: worst adjacent pair
+# dE 18.3 (deuteranopia), dE 19.8 normal vision, all seven at or above 3:1
+# against white. The map this replaces paired a green transcription-factor bar
+# with an orange-red receptor-signalling bar, which the journal asks authors to
+# avoid.
 CLASS_COLORS = {
-    "kinase":                 "#1565C0",
-    "transcription_factor":   "#2E7D32",
-    "receptor_signaling":     "#FF7043",
-    "ubiquitin_proteasome":   "#6A1B9A",
-    "dna_rna_binding":        "#00838F",
-    "structural_cytoskeletal":"#4E342E",
-    "metabolic_enzyme":       "#F9A825",
+    "kinase":                 "#0059a0",
+    "transcription_factor":   "#3d9ad1",
+    "receptor_signaling":     "#d55e00",
+    "ubiquitin_proteasome":   "#785ef0",
+    "dna_rna_binding":        "#009e73",
+    "structural_cytoskeletal":"#882255",
+    "metabolic_enzyme":       "#c77f00",
 }
 
 
@@ -225,39 +233,44 @@ def draw_enrichment_panel(ax, enrichment_boot_per_class, class_counts,
             sig_bonf  = float(np.percentile(vals, 100 * (1 - alpha_bonf))) < 0
             sig_uncorr = float(np.percentile(vals, 95)) < 0
 
-        ax.bar(x_pos, median, width=0.8, color=CLASS_COLORS.get(pc, "#666"),
-               edgecolor="black", linewidth=1.2, alpha=0.9)
-        ax.errorbar(x_pos, median,
-                    yerr=[[median - p16], [p84 - median]],
-                    fmt="none", ecolor="black", capsize=4, linewidth=2, alpha=0.7)
+        # A box of the bootstrap distribution, not a bar at its median with a
+        # whisker: the journal does not accept a single summary value drawn
+        # with an error bar. The box IS the 16th-84th percentile interval the
+        # whisker carried, and the line across it the same median, so nothing
+        # reported changes; the whiskers add the 2.5th and 97.5th percentiles
+        # the bar hid.
+        bootstrap_box(ax, x_pos, vals, CLASS_COLORS.get(pc, "#666"), width=0.8)
 
+        w_lo, w_hi = np.percentile(vals, plot_style.BOX_WHISKER_PCT)
+        y_mark = (w_hi + 0.03) if median > 0 else (w_lo - 0.03)
         if sig_bonf:
-            y_mark = (p84 + 0.05) if median > 0 else (p16 - 0.05)
             ax.text(x_pos, y_mark, "*", ha="center",
                     va="bottom" if median > 0 else "top",
-                    fontsize=20, fontweight="bold", color="black")
+                    fontsize=7, fontweight="bold", color="black")
         elif sig_uncorr:
-            y_mark = (p84 + 0.03) if median > 0 else (p16 - 0.03)
             ax.text(x_pos, y_mark, "•", ha="center",
                     va="bottom" if median > 0 else "top",
-                    fontsize=12, fontweight="bold", color="black")
+                    fontsize=5, fontweight="bold", color="black")
 
         n = sum(class_counts[pc])
         x_labels.append(f"{CLASS_X_LABELS.get(pc, pc)}\n(n={n:,})")
         x_ticks.append(x_pos)
         x_pos += 1
 
-    # Group boundary label (matching variant_db_charts.py style)
-    mid = (len(plotted) - 1) / 2
-    y_text = 0.90 if is_top else 1.02
-    ax.text(mid, y_text, "ClinVar Pathogenic (GO class of interactor)",
-            ha="center", va="bottom", fontsize=14, fontweight="bold",
-            bbox=dict(boxstyle="round", facecolor="white", alpha=0.9,
-                      edgecolor="gray", linewidth=1.5),
-            transform=ax.get_xaxis_transform())
+    # One heading for the figure, over the top panel only. Both panels show
+    # the same variant set; what separates them is the component, and that is
+    # already on each y axis.
+    if is_top:
+        mid = (len(plotted) - 1) / 2
+        ax.text(mid, 1.02, "ClinVar Pathogenic (GO class of interactor)",
+                ha="center", va="bottom", fontsize=6, fontweight="bold",
+                bbox=dict(boxstyle="round,pad=0.2", facecolor="white",
+                          alpha=0.9, edgecolor=GREY, linewidth=0.4),
+                transform=ax.get_xaxis_transform())
 
-    ax.axhline(0, color="black", linewidth=1.5, linestyle="--", alpha=0.7)
-    ax.set_ylabel(f"{comp_name} Enrichment", fontsize=16, fontweight="bold")
+    ax.axhline(0, color="black", linewidth=0.5, linestyle="--", alpha=0.8,
+               zorder=1)
+    ax.set_ylabel(f"{comp_name} enrichment", fontsize=7)
     ax.set_xticks(x_ticks)
 
     if is_top:
@@ -266,21 +279,36 @@ def draw_enrichment_panel(ax, enrichment_boot_per_class, class_counts,
         ax.set_yticks([-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1.0])
         ax.spines["bottom"].set_visible(False)
     else:
-        ax.set_xticklabels(x_labels, rotation=30, ha="right", fontsize=13)
+        ax.set_xticklabels(x_labels, rotation=45, ha="right", va="top",
+                           rotation_mode="anchor", fontsize=5)
         ax.set_yticks([-1.0, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1.0])
         ax.spines["top"].set_visible(False)
 
+    # [-1, 1.05] is not an arbitrary pad: E = (f_obs - f_gnomAD) /
+    # (f_obs + f_gnomAD) is bounded on [-1, 1], so this is the whole range the
+    # statistic can take. Both panels share it, which is what lets them be
+    # read against each other. The metabolic-enzyme box reaching -1 is real --
+    # that group has 1 edgetic variant in 104, so a good share of bootstrap
+    # draws resample zero and land on the floor -- not a clipped box.
     ax.set_ylim(-1, 1.05)
     ax.set_xlim(-0.8, len(plotted) - 0.2)
-    ax.tick_params(axis="y", labelsize=14)
-    ax.grid(axis="y", alpha=0.3, linewidth=0.8)
+    ax.tick_params(axis="y", labelsize=6)
+    # Background gridlines are on the journal's list of things to avoid.
+    ax.grid(False)
 
-    # Panel letter (A/B)
-    ax.text(-0.12, 0.99, f"({chr(65 + plot_idx)})", transform=ax.transAxes,
-            fontsize=18, fontweight="bold", va="top", ha="right")
+    # The panel letters are placed by the caller, in figure coordinates:
+    # the two panels differ in height, so one axes-relative offset cannot
+    # clear both y-axis labels.
 
 
-def main() -> None:
+def main(argv=None) -> None:
+    global _OUT
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--outdir", default=None,
+                    help=f"figure and table output (default: {_OUT})")
+    args = ap.parse_args(argv)
+    if args.outdir:
+        _OUT = Path(args.outdir)
     _OUT.mkdir(parents=True, exist_ok=True)
     np.random.seed(RANDOM_SEED)
 
@@ -336,13 +364,25 @@ def main() -> None:
 
     plotted   = [pc for pc in PROTEIN_CLASSES if pc in enrichment_boot]
     n_bonf    = len(plotted) * 2   # 2 components tested per class
-    scaled_w  = max(8, 1.6 * len(plotted))
+    # The full 183 mm column -- the size it prints at. It was 11.2 in wide
+    # (285 mm) and shrunk by the typesetter, which took its labels below the
+    # 5 pt floor.
+    # Seven groups is a single-column figure. The journal's two widths are
+    # 89 and 183 mm; at the group spacing the other enrichment figures use,
+    # seven groups come to well under half the double column, so this takes
+    # the single one rather than a width of its own invention.
+    scaled_w  = plot_style.WIDTH_1COL
 
-    component_names   = ["Quasi-Null", "Edgetic"]
+    component_names   = ["Quasi-null", "Edgetic"]
     component_indices = [1, 2]   # into EDGOTYPE_CLASSES
 
+    # Two equal panels on one shared scale, as before: they are meant to be
+    # compared, and matching them is worth the empty space that a bounded
+    # statistic with most groups near zero inevitably leaves. Only the canvas
+    # shrank -- 183 x 124 mm was more page than seven groups need.
+    # Height from fit_stacked_panels below -- this is the first-draw guess.
     fig, axes = plt.subplots(
-        2, 1, figsize=(scaled_w, 10),
+        2, 1, figsize=(scaled_w, 3.45),
         gridspec_kw={"hspace": 0, "height_ratios": [1, 1]},
     )
     for plot_idx, (ci, comp_name) in enumerate(zip(component_indices, component_names)):
@@ -353,10 +393,24 @@ def main() -> None:
 
     plt.tight_layout()
     plt.subplots_adjust(hspace=0)
+    plot_style.fit_stacked_panels(fig, list(axes))
+    plot_style.panel_divider(fig, axes[0], axes[1])
+
+    # Lowercase, 8 pt bold, no parentheses -- the journal's panel-label spec.
+    fig.canvas.draw()
+    letter_x = min(a.get_position().x0 for a in axes) - 0.105
+    # Panel b abuts panel a, so its letter hangs inside its own box; panel a
+    # has clear air above it and keeps the letter there, clear of its y axis.
+    for letter, ax in zip("ab", axes):
+        fig.text(letter_x, ax.get_position().y1, letter,
+                 fontsize=plot_style.PANEL_LABEL_SIZE, fontweight="bold",
+                 va="top" if letter == "b" else "bottom", ha="left")
     out = _OUT / "pathogenic_by_class.png"
-    plt.savefig(out, dpi=SAVE_DPI, bbox_inches="tight")
+    # Vector PDF is the figure of record; the PNG beside it keeps the
+    # figures/ symlinks and the reproduce-all notebook working.
+    saved = plot_style.save(fig, out, bbox_inches=None)
     plt.close()
-    print(f"\nSaved → {out}")
+    print(f"\nSaved → {saved}")
 
     # TSV
     rows = []

@@ -42,8 +42,9 @@ import warnings
 import numpy as np
 import matplotlib
 from analysis import edgotypes, plot_style
-from analysis import plot_style
-from analysis.plot_style import SAVE_DPI
+from analysis.plot_style import (
+    ENRICH_COLORS, ENRICH_RAMPS, GREY, MAX_HEIGHT, SAVE_DPI, WIDTH_2COL,
+    bootstrap_box, panel_label, sequential)
 
 
 # Set by --demo-tier: every figure this run writes is stamped as coming from the
@@ -51,11 +52,18 @@ from analysis.plot_style import SAVE_DPI
 _DEMO_STAMP = False
 
 
-def _save(out) -> None:
-    """Save the current figure, stamping it when running a non-published tier."""
+def _save(out, exact: bool = False) -> None:
+    """Save the current figure, stamping it when running a non-published tier.
+
+    Writes a vector PDF (the journal accepts no raster format for figures) and
+    a PNG beside it, so `figures/` symlinks keep resolving.
+    """
     if _DEMO_STAMP:
         plot_style.demo_stamp(plt.gcf())
-    plt.savefig(out, dpi=SAVE_DPI, bbox_inches="tight")
+    # `exact`: the figure was laid out by fit_stacked_panels, so a tight
+    # bounding box would re-trim it and undo the shared panel height.
+    plot_style.save(plt.gcf(), out,
+                    **({"bbox_inches": None} if exact else {}))
 plot_style.apply()   # shared rcParams + Agg backend
 import matplotlib.pyplot as plt
 import matplotlib.cm as cm
@@ -370,34 +378,43 @@ def calc_enrichment(f_obs, f_gnomad):
     return (f_obs - f_gnomad) / (f_obs + f_gnomad)
 
 
+#: Ordered recurrence bins, shallowest first. Only the full COSMIC set reaches
+#: past >=32; the onco/TSG branches stop there.
+_COSMIC_BINS = ["Single", "\u22652", "\u22654", "\u22658", "\u226516",
+                "\u226532", "\u226564", "\u2265128", "\u2265256"]
+#: Ordered allele-frequency bins, rarest first.
+_GNOMAD_BINS = ["AF \u2264 1e-6", "1e-6 < AF \u2264 1e-5", "1e-5 < AF \u2264 1e-4",
+                "1e-4 < AF \u2264 1e-3", "1e-3 < AF \u2264 1e-2", "1e-2 < AF"]
+
+
+def _ramp_lookup(bins, base):
+    """{bin label -> colour} along one hue, lightest for the first bin."""
+    return dict(zip(bins, sequential(base, len(bins))))
+
+
+# Ordered bins get a single-hue light-to-dark ramp, one hue per family, so the
+# three COSMIC panels do not read as one series. The map this replaces ran
+# COSMIC through yellow-orange-red -- a rainbow scale -- and gnomAD through
+# orange-yellow-green, which also put a red series beside a green one. Both are
+# on the journal's list of things to avoid. The unordered groups come from
+# plot_style.ENRICH_COLORS.
+_ENRICH_RAMP_MAPS = {
+    "cosmic":      _ramp_lookup(_COSMIC_BINS, ENRICH_RAMPS["cosmic"]),
+    "cosmic_onco": _ramp_lookup(_COSMIC_BINS[:6], ENRICH_RAMPS["cosmic_onco"]),
+    "cosmic_tsg":  _ramp_lookup(_COSMIC_BINS[:6], ENRICH_RAMPS["cosmic_tsg"]),
+    "gnomad_af":   _ramp_lookup(_GNOMAD_BINS, ENRICH_RAMPS["gnomad_af"]),
+}
+
+
 def _get_enrich_color(dataset, label):
-    if dataset == "cosmic_onco":
-        return {"Single": "#FFE0B2", "≥2": "#FFAB40", "≥4": "#FF6D00",
-                "≥8": "#FF3D00", "≥16": "#BF360C", "≥32": "#7E2010"}.get(label, "#666")
-    if dataset == "cosmic_tsg":
-        return {"Single": "#FFFDE7", "≥2": "#FFD54F", "≥4": "#FFA000",
-                "≥8": "#FF6E40", "≥16": "#EF5350", "≥32": "#C62828"}.get(label, "#666")
-    color_map = {
-        "HGMD": "#E74C3C",
-        "Benign": "#1976D2", "Rare Benign": "#0D47A1", "Pathogenic": "#D32F2F", "VUS": "#9E9E9E",
-        "Single": "#FFF59D", "≥2": "#FFCA28", "≥4": "#FF8F00",
-        "≥8": "#FF5722", "≥16": "#E64A19", "≥32": "#B71C1C",
-        # The deepest cuts continue the same yellow->red ramp. Only the full
-        # COSMIC set reaches these; the onco/TSG branches above stop at >=32,
-        # so adding them here cannot affect those panels.
-        "≥64": "#8E0000", "≥128": "#660000", "≥256": "#3D0000",
-        "AF ≤ 1e-6": "#FF7043", "1e-6 < AF ≤ 1e-5": "#FFA726",
-        "1e-5 < AF ≤ 1e-4": "#FFCA28", "1e-4 < AF ≤ 1e-3": "#9CCC65",
-        "1e-3 < AF ≤ 1e-2": "#66BB6A", "1e-2 < AF": "#4CAF50",
-        "ASD Case": "#FF9800", "NDD Case": "#9C27B0", "NDD Control": "#607D8B",
-        "AR": "#00897B", "AD": "#FFB300",
-        "Pathogenic AR": "#00897B", "Pathogenic AD": "#FFB300",
-    }
-    if label not in color_map:
+    ramp = _ENRICH_RAMP_MAPS.get(dataset)
+    if ramp is not None and label in ramp:
+        return ramp[label]
+    if label not in ENRICH_COLORS:
         # Silent grey is how three new COSMIC bins shipped uncoloured once.
         print(f"  [warn] no enrichment colour for {dataset!r} label {label!r}; "
               f"falling back to grey", flush=True)
-    return color_map.get(label, "#666666")
+    return ENRICH_COLORS.get(label, "#666666")
 
 
 def plot_enrichment_bootstrap(bootstrap_densities, sample_ns, output_dir,
@@ -424,15 +441,18 @@ def plot_enrichment_bootstrap(bootstrap_densities, sample_ns, output_dir,
     n_tests = sum(len(v) for v in enrichments_bootstrap.values()) * 2
     print(f"  Bonferroni n_tests = {n_tests}")
 
-    # Dynamic width
+    # Width in inches. The figure is drawn at the size it prints at: the full
+    # 183 mm column when there are enough groups to need it, narrower when a
+    # single dataset is plotted on its own. It used to be drawn 18 in wide and
+    # shrunk by the typesetter, which is what took its type below 5 pt.
     span = sum(
         len([dataset_enrichment_labels[d]] if isinstance(dataset_enrichment_labels.get(d), str)
             else dataset_enrichment_labels.get(d, [])) + 1.5
         for d in dataset_order if d in enrichments_bootstrap
     )
-    scaled_w = max(min(18 * span / 35.0, 18), 6)
+    scaled_w = max(min(WIDTH_2COL * span / 35.0, WIDTH_2COL), WIDTH_2COL / 3)
 
-    component_names = ["Quasi-Null", "Edgetic"]
+    component_names = ["Quasi-null", "Edgetic"]
     component_indices = [1, 2]
 
     dataset_display_names = {
@@ -487,47 +507,77 @@ def plot_enrichment_bootstrap(bootstrap_densities, sample_ns, output_dir,
                     sig_bonf = np.percentile(vals, 100 * (1 - alpha_bonf)) < 0
                     sig_uncorr = np.percentile(vals, 95) < 0
                 color = _get_enrich_color(dataset, labels[sg_idx])
-                ax.bar(xp, median, width=0.8, color=color, edgecolor="black",
-                       linewidth=1.2, alpha=0.9 if sig_bonf else notsignif_alpha)
-                ax.errorbar(xp, median, yerr=[[median - p16], [p84 - median]],
-                            fmt="none", ecolor="black", capsize=4, linewidth=2, alpha=0.7)
+                # A box of the bootstrap distribution, not a bar at its median
+                # with a whisker: the journal does not accept a single summary
+                # value with an error bar. `bootstrap_box` draws the same
+                # median and the same 16th-84th percentiles the bar and whisker
+                # showed -- the box IS that interval -- and adds the 2.5th and
+                # 97.5th percentiles as whiskers, so nothing reported changes.
+                bootstrap_box(ax, xp, vals, color, width=0.8,
+                              # Significance is already carried by the * and . marks;
+                              # encoding it a second time in opacity reads as
+                              # "less data" rather than "not significant".
+                              alpha=notsignif_alpha)
+                # Marks sit clear of the whiskers, which reach further than the
+                # box they used to be placed against.
+                w_lo, w_hi = np.percentile(vals, plot_style.BOX_WHISKER_PCT)
+                y_mark = (w_hi + 0.03) if median > 0 else (w_lo - 0.03)
                 if sig_bonf:
-                    y_mark = (p84 + 0.05) if median > 0 else (p16 - 0.05)
                     ax.text(xp, y_mark, "*", ha="center",
                             va="bottom" if median > 0 else "top",
-                            fontsize=20, fontweight="bold", color="black")
+                            fontsize=7, fontweight="bold", color="black")
                 elif sig_uncorr:
-                    y_mark = (p84 + 0.05) if median > 0 else (p16 - 0.05)
                     ax.text(xp, y_mark, "•", ha="center",
                             va="bottom" if median > 0 else "top",
-                            fontsize=12, fontweight="bold", color="black")
+                            fontsize=5, fontweight="bold", color="black")
                 xp += 1
             xp += 1.5
         if datasets is None and not single_plot:
-            ax.text(-0.039, 0.99, f"({chr(65 + plot_idx)})", transform=ax.transAxes,
-                    fontsize=18, fontweight="bold", va="top", ha="right")
-        for start, end, name in shared_meta["boundaries"]:
-            mid = (start + end) / 2
-            y_text = 0.90 if (single_plot or plot_idx == 0) else 1.02
-            ax.text(mid, y_text, name, ha="center", va="bottom",
-                    fontsize=14, fontweight="bold",
-                    bbox=dict(boxstyle="round", facecolor="white", alpha=0.9,
-                              edgecolor="gray", linewidth=1.5),
-                    transform=ax.get_xaxis_transform())
-        ax.axhline(0, color="black", linewidth=1.5, linestyle="--", alpha=0.7)
-        ax.set_ylabel(f"{component_names[plot_idx]} Enrichment", fontsize=16, fontweight="bold")
+            # Lowercase, 8 pt bold, no parentheses -- the journal's panel-label
+            # spec. It was "(A)"/"(B)" at 18 pt.
+            # Far enough left to clear the y tick labels and sit beside the axis
+            # title, rather than floating above "1.00".
+            # Only the lower panel's top edge is a shared seam, so only its
+            # letter hangs inside the axes; the upper panel has clear air
+            # above it and keeps the letter there, off its y-axis furniture.
+            panel_label(ax, "ab"[plot_idx], x=-0.05, y=0.99,
+                        va="top" if (not single_plot and plot_idx == 1)
+                        else "bottom")
+        # One header row for the figure, over the top panel only. Both panels
+        # cover the same repositories; what separates them is the component,
+        # and that is already on each y axis. Repeated on the lower panel they
+        # were drawn above its own axes, which put them on the far side of the
+        # rule that divides the two.
+        if single_plot or plot_idx == 0:
+            for start, end, name in shared_meta["boundaries"]:
+                mid = (start + end) / 2
+                ax.text(mid, 1.02, name, ha="center", va="bottom",
+                        fontsize=6, fontweight="bold",
+                        bbox=dict(boxstyle="round,pad=0.2", facecolor="white",
+                                  alpha=0.9, edgecolor=GREY, linewidth=0.4),
+                        transform=ax.get_xaxis_transform())
+        ax.axhline(0, color="black", linewidth=0.5, linestyle="--", alpha=0.8,
+                   zorder=1)
+        ax.set_ylabel(f"{component_names[plot_idx]} enrichment", fontsize=7)
         ax.set_xticks(shared_meta["x_ticks"])
-        ax.set_xticklabels(shared_meta["x_labels"], rotation=45, ha="right", fontsize=13)
+        ax.set_xticklabels(shared_meta["x_labels"], rotation=45, ha="right",
+                           fontsize=5)
         ax.set_ylim([-1, 1.05])
         ax.set_xlim(-1.5, shared_meta["final_x"] - 2 + 1.5)
-        ax.tick_params(axis="y", labelsize=14)
-        ax.grid(axis="y", alpha=0.3, linewidth=0.8)
+        ax.tick_params(axis="y", labelsize=6)
+        # Background gridlines are on the journal's list of things to avoid.
+        ax.grid(False)
 
     k_str = f"_k{controlled}" if controlled else ""
     base_name = f"enrichment_bootstrap_{suffix}{k_str}"
 
     if not separate_components:
-        fig, axes = plt.subplots(2, 1, figsize=(scaled_w, 10),
+        # Height is not set here. fit_stacked_panels gives each panel the
+        # shared ENRICH_PANEL_H and resizes the figure around whatever the
+        # rotated labels need, so a box in this figure is the same height as a
+        # box in Supplementary Figures 7-10. The number below is only a
+        # starting guess for the first draw.
+        fig, axes = plt.subplots(2, 1, figsize=(scaled_w, scaled_w * 10 / 18),
                                  gridspec_kw={"hspace": 0, "height_ratios": [1, 1]})
         for pi, (ci, ax) in enumerate(zip(component_indices, axes)):
             draw_component(ax, ci, pi, single_plot=False)
@@ -541,19 +591,23 @@ def plot_enrichment_bootstrap(bootstrap_densities, sample_ns, output_dir,
                 ax.spines["top"].set_visible(False)
         plt.tight_layout()
         plt.subplots_adjust(hspace=0)
+        plot_style.fit_stacked_panels(fig, list(axes))
+        plot_style.panel_divider(fig, axes[0], axes[1])
         out = os.path.join(output_dir, f"{base_name}.png")
-        _save(out)
+        _save(out, exact=True)
         plt.close()
         print(f"  Saved: {out}")
     else:
         for pi, ci in enumerate(component_indices):
-            fig, ax = plt.subplots(1, 1, figsize=(scaled_w, 6))
+            # Single panel: 6/18 of the width, as before.
+            fig, ax = plt.subplots(1, 1, figsize=(scaled_w, scaled_w * 6 / 18))
             draw_component(ax, ci, pi, single_plot=True)
             ax.set_yticks([-1.0, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1.0])
             plt.tight_layout()
+            plot_style.fit_stacked_panels(fig, [ax])
             comp_slug = component_names[pi].lower().replace("-", "_").replace(" ", "_")
             out = os.path.join(output_dir, f"{base_name}_{comp_slug}.png")
-            _save(out)
+            _save(out, exact=True)
             plt.close()
             print(f"  Saved: {out}")
 

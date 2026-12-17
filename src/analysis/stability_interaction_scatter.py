@@ -54,7 +54,8 @@ import argparse
 from pathlib import Path
 
 from analysis import plot_style
-from analysis.plot_style import SAVE_DPI
+from analysis.plot_style import (
+    GREY, MAX_HEIGHT, SAVE_DPI, WIDTH_2COL, bootstrap_box)
 plot_style.apply()   # shared rcParams + Agg backend
 
 import matplotlib.pyplot as plt          # noqa: E402
@@ -396,7 +397,7 @@ def _enrichment_points(drawn, int_threshold, ddg_threshold,
     return out, (f_int_base, f_ddg_base)
 
 
-def _place_labels(ax, points, stroke, fontsize=9.5):
+def _place_labels(ax, points, stroke, fontsize=5):
     """Greedy non-overlapping label placement around a crowded scatter.
 
     Tries eight offsets per point and keeps the first whose rendered box misses
@@ -493,15 +494,23 @@ def draw_enrichment_layer(ax, groups, base_boot, comp_idx, comp_name,
             else:
                 sig_bonf = np.percentile(vals, 100 * (1 - alpha_bonf)) < 0
                 sig_uncorr = np.percentile(vals, 95) < 0
-            ax.bar(xp, median, width=0.8, color=sub["color"], edgecolor="black",
-                   linewidth=1.2, alpha=0.9 if sig_bonf else 0.55)
-            ax.errorbar(xp, median, yerr=[[median - p16], [p84 - median]],
-                        fmt="none", ecolor="black", capsize=4, linewidth=2, alpha=0.7)
+            # A box of the bootstrap distribution, not a bar at its median
+            # with a whisker: the journal does not accept a single summary
+            # value drawn with an error bar. The box IS the 16th-84th
+            # percentile interval and the line across it the same median,
+            # so nothing reported changes.
+            bootstrap_box(ax, xp, vals, sub["color"], width=0.8,
+                          # Uniform opacity. Significance is already carried
+                          # by the * and . marks; fading the rest a second
+                          # time reads as "less data", not "not significant",
+                          # and matches the main enrichment figure.
+                          alpha=1.0)
             if sig_bonf or sig_uncorr:
-                y = (p84 + 0.05) if median > 0 else (p16 - 0.05)
+                w_lo, w_hi = np.percentile(vals, plot_style.BOX_WHISKER_PCT)
+                y = (w_hi + 0.03) if median > 0 else (w_lo - 0.03)
                 ax.text(xp, y, "*" if sig_bonf else "\u2022", ha="center",
                         va="bottom" if median > 0 else "top",
-                        fontsize=20 if sig_bonf else 12,
+                        fontsize=7 if sig_bonf else 5,
                         fontweight="bold", color="black")
             sub[f"median_{comp_idx}"] = median
             sub[f"p16_{comp_idx}"] = float(p16)
@@ -515,25 +524,34 @@ def draw_enrichment_layer(ax, groups, base_boot, comp_idx, comp_name,
     if is_top:
         for start, end, name in bounds:
             ax.text((start + end) / 2, 0.90, name,
-                    ha="center", va="bottom", fontsize=13, fontweight="bold",
-                    bbox=dict(boxstyle="round", facecolor="white", alpha=0.9,
-                              edgecolor="gray", linewidth=1.5),
+                    ha="center", va="bottom", fontsize=6, fontweight="bold",
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor="white",
+                              alpha=0.9, edgecolor=GREY, linewidth=0.4),
                     transform=ax.get_xaxis_transform())
 
-    ax.axhline(0, color="black", linewidth=1.5, linestyle="--", alpha=0.7)
-    ax.set_ylabel(f"{comp_name}\nEnrichment", fontsize=14, fontweight="bold")
+    ax.axhline(0, color="black", linewidth=0.5, linestyle="--", alpha=0.8,
+               zorder=1)
+    # Broken across three short lines. The two layers sit flush and each is
+    # only about 27 mm tall at the printed size, so a label set on one or two
+    # long lines runs past its own panel and into its neighbour's.
+    _yl = comp_name.replace(" Disruption", "\ndisruption")
+    ax.set_ylabel(f"{_yl}\nenrichment", fontsize=6.5)
     ax.set_xticks(ticks)
     ax.set_xlim(-1.5, final_x - 2 + 1.5)
     ax.set_ylim(-1, 1.05)
-    ax.tick_params(axis="y", labelsize=12)
-    ax.grid(axis="y", alpha=0.3, linewidth=0.8)
+    ax.tick_params(axis="y", labelsize=6)
+    # Background gridlines are on the journal's list of things to avoid.
+    ax.grid(False)
     if is_top:
         ax.set_xticklabels([])
         ax.tick_params(axis="x", which="both", bottom=False, top=False)
         ax.set_yticks([-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1.0])
         ax.spines["bottom"].set_visible(False)
     else:
-        ax.set_xticklabels(labels, rotation=45, ha="right", fontsize=11)
+        # 45 degrees, as in Figure 3 and Supplementary Figures 7 and 8.
+        # These were the only enrichment labels left upright.
+        ax.set_xticklabels(labels, rotation=45, ha="right", va="top",
+                           rotation_mode="anchor", fontsize=5)
         ax.set_yticks([-1.0, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1.0])
         ax.spines["top"].set_visible(False)
 
@@ -590,19 +608,20 @@ def draw_kde_grid(fig, gs, panels, max_n: int = 20000):
         ax.axvline(0.0, color="grey", lw=0.7, ls="--", alpha=0.5)
 
         med_ddg, med_score = df["mean_ddg"].median(), df["max_score"].median()
-        ax.axvline(med_ddg, color=KDE_LINE, lw=1.4, ls=":", alpha=0.9,
-                   label=f"median \u0394\u0394G = {med_ddg:.2f}")
-        ax.axhline(med_score, color=KDE_LINE, lw=1.4, ls="-.", alpha=0.9,
-                   label=f"median PPI disruption score = {med_score:.2f}")
-        ax.legend(fontsize=5.6, loc="upper right", framealpha=0.85,
-                  borderpad=0.25, handlelength=1.3, borderaxespad=0.2)
+        ax.axvline(med_ddg, color=KDE_LINE, lw=1.4, ls=":", alpha=0.9)
+        ax.axhline(med_score, color=KDE_LINE, lw=1.4, ls="-.", alpha=0.9)
 
         ax.set_xlim(xlim)
         ax.set_ylim(ylim)
-        # Title inside the panel, so panels can sit flush.
-        ax.text(0.03, 0.97, f"{p['label']}\n(n={len(df):,})", transform=ax.transAxes,
-                fontsize=7.5, va="top", ha="left", fontweight="bold", color="black",
-                bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.75))
+        # Title inside the panel, so panels can sit flush. Name and n only:
+        # at the printed panel width (about 42 mm) a per-panel legend sat on
+        # the very dashed lines it described and over the tick labels. The
+        # line styles are named once in a shared legend under the grid, and
+        # each median is already shown by where its line falls.
+        ax.text(0.03, 0.97, f"{p['label']}\n(n={len(df):,})",
+                transform=ax.transAxes,
+                fontsize=5, va="top", ha="left", fontweight="bold", color="black",
+                bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.8))
 
         # Only the outer edges of the whole grid are labelled.
         if c != 0:
@@ -610,6 +629,14 @@ def draw_kde_grid(fig, gs, panels, max_n: int = 20000):
         if r != nrows - 1:
             ax.tick_params(labelbottom=False)
         ax.tick_params(labelsize=7)
+        # The rows sit flush, so one row's lowest y label lands on the next
+        # row's highest one -- "0.0" printed over "1.0". Drop the lowest label
+        # everywhere but the bottom row; the value is still read off the row
+        # below.
+        if c == 0 and r != nrows - 1:
+            ticks = [t for t in ax.get_yticks() if ylim[0] <= t <= ylim[1]]
+            ax.set_yticks(ticks)
+            ax.set_yticklabels([""] + [f"{t:g}" for t in ticks[1:]])
     return axes, nrows, ncols
 
 
@@ -623,11 +650,17 @@ def make_figure(groups, base_boot, kde_panels, out: Path,
     n_tests = n_samples * len(COMPONENTS)
     print(f"  Bonferroni n_tests = {n_tests}", flush=True)
 
-    width = max(min(18 * (layout[3] / 35.0), 18), 10)
-    fig = plt.figure(figsize=(width, 22))
+    # Drawn at the size it prints at: the full 183 mm column, inside the
+    # 170 mm page maximum. It was 18 x 22 in (457 x 559 mm), so the
+    # typesetter shrank it more than threefold and every label with it.
+    width = WIDTH_2COL
+    fig = plt.figure(figsize=(width, MAX_HEIGHT * 0.99))
     # Two layers of panel A are flush with each other (they share an x axis);
     # panel B needs clear air beneath A's rotated tick labels.
-    outer = GridSpec(2, 1, figure=fig, height_ratios=[1.0, 1.15], hspace=0.30)
+    # The gap carries panel a/b's tick labels. Tilted to 45 degrees they cost
+    # sin(45) of their length in height instead of all of it, so the gap that
+    # cleared them upright is now more than they need.
+    outer = GridSpec(2, 1, figure=fig, height_ratios=[1.0, 1.25], hspace=0.50)
     gs_a = outer[0].subgridspec(2, 1, hspace=0.0)
 
     axes_a = [fig.add_subplot(gs_a[0]), fig.add_subplot(gs_a[1])]
@@ -637,38 +670,95 @@ def make_figure(groups, base_boot, kde_panels, out: Path,
 
     axes, nrows, ncols = draw_kde_grid(fig, outer[1], kde_panels)
 
+    # Panels a and b take the shared enrichment panel height, so a box here is
+    # the same size as a box in Figure 3 and Supplementary Figures 7-9. They
+    # are anchored at the top; the density grid below is left where it is.
+    fig.canvas.draw()
+    _h = plot_style.ENRICH_PANEL_H / fig.get_figheight()
+    _top = axes_a[0].get_position().y1
+    for _k, _ax in enumerate(axes_a):
+        _p = _ax.get_position()
+        _ax.set_position([_p.x0, _top - (_k + 1) * _h, _p.width, _h])
+    plot_style.panel_divider(fig, axes_a[0], axes_a[1])
+
+    # Then put the density grid directly beneath panel b's tick labels, by
+    # measuring them. Fixing the enrichment panels at a shared height moved
+    # panel b's lower edge down, and a hand-set gridspec gap cannot know that:
+    # the labels ran into the top row of the grid. The grid keeps its bottom
+    # and takes whatever height is left, so no space is wasted either.
+    fig.canvas.draw()
+    _r = fig.canvas.get_renderer()
+    _H = fig.get_figheight()
+    _lab_bot = min(t.get_window_extent(_r).y0
+                   for t in axes_a[1].get_xticklabels()) / fig.dpi / _H
+    _target_top = _lab_bot - 0.10 / _H          # 0.10 in of clear air
+    _gpos = [a.get_position() for a in axes]
+    _g0 = min(q.y0 for q in _gpos)
+    _g1 = max(q.y1 for q in _gpos)
+    if _target_top > _g0:
+        _scale = (_target_top - _g0) / (_g1 - _g0)
+        for _a, _q in zip(axes, _gpos):
+            _a.set_position([_q.x0, _g0 + (_q.y0 - _g0) * _scale,
+                             _q.width, _q.height * _scale])
+
     # Panel letters share one x in FIGURE coordinates. Placing each in its own
     # axes coordinates puts them at different absolute positions, because the
     # enrichment layers and the density grid have different left margins.
     fig.canvas.draw()
-    letter_x = min(ax.get_position().x0 for ax in (*axes_a, *axes)) - 0.045
-    for letter, ax in zip("ABC", (*axes_a, axes[0])):
-        fig.text(letter_x, ax.get_position().y1, f"({letter})",
-                 fontsize=20, fontweight="bold", va="bottom", ha="left")
+    letter_x = min(ax.get_position().x0 for ax in (*axes_a, *axes)) - 0.075
+    # Lowercase, 8 pt bold, no parentheses -- the journal's panel-label spec.
+    # Only panel b's top edge is the rule it shares with panel a, so only its
+    # letter hangs inside the axes; a and c have clear air above them.
+    for letter, ax in zip("abc", (*axes_a, axes[0])):
+        fig.text(letter_x, ax.get_position().y1, letter,
+                 fontsize=plot_style.PANEL_LABEL_SIZE, fontweight="bold",
+                 va="top" if letter == "b" else "bottom", ha="left")
 
     left = axes[0].get_position().x0
     right = axes[min(ncols, len(axes)) - 1].get_position().x1
     bottom = axes[-1].get_position().y0
     top = axes[0].get_position().y1
-    fig.text((left + right) / 2, bottom - 0.021,
+    # Below the tick labels, not on them: 0.021 of the figure height was less
+    # than one line of 7 pt type at this size, so the label sat on the "0 1 2"
+    # row beneath the bottom panels.
+    fig.text((left + right) / 2, bottom - 0.040,
              "Mean \u0394\u0394G across partners (kcal/mol)",
-             ha="center", va="top", fontsize=12, fontweight="bold")
+             ha="center", va="top", fontsize=7)
+    # One legend for the whole grid, naming the two line styles that used to
+    # be repeated in every panel.
+    from matplotlib.lines import Line2D
+    fig.legend(
+        handles=[
+            Line2D([0], [0], color=KDE_LINE, lw=1.4, ls=":",
+                   label="Median \u0394\u0394G"),
+            Line2D([0], [0], color=KDE_LINE, lw=1.4, ls="-.",
+                   label="Median max PPI disruption score"),
+            Line2D([0], [0], color="grey", lw=0.7, ls="--", alpha=0.5,
+                   label=f"\u0394\u0394G = 0 and disruption threshold "
+                         f"({INT_THRESHOLD:g})"),
+        ],
+        loc="upper center", bbox_to_anchor=((left + right) / 2, bottom - 0.058),
+        ncol=3, frameon=False, fontsize=6, handlelength=2.0,
+        handletextpad=0.4, columnspacing=1.6)
     fig.text(left - 0.042, (bottom + top) / 2,
              "Max PPI disruption score across partners",
-             ha="right", va="center", rotation=90, fontsize=12, fontweight="bold")
+             ha="right", va="center", rotation=90, fontsize=7)
 
     if demo_tier:
         plot_style.demo_stamp(fig)
-    fig.savefig(out, dpi=SAVE_DPI, bbox_inches="tight")
+    saved = plot_style.save(fig, out)
     plt.close(fig)
-    print(f"Saved {out}", flush=True)
+    print(f"Saved {saved}", flush=True)
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
 def main() -> int:
+    global _OUT
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--outdir", default=None,
+                    help=f"figure and table output (default: {_OUT})")
     ap.add_argument("--data-dir", default=None,
                     help="classified stratum tables (default: "
                          "results/variant_dbs_all_data)")
@@ -691,6 +781,8 @@ def main() -> int:
         global _DB
         _DB = Path(args.data_dir)
 
+    if args.outdir:
+        _OUT = Path(args.outdir)
     _OUT.mkdir(parents=True, exist_ok=True)
     groups, skipped, base_boot, (f_int_base, f_ddg_base) = load_enrichment_samples(
         args.int_threshold, args.ddg_threshold, args.n_bootstrap)

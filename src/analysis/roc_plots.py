@@ -4,7 +4,8 @@
 # %% Imports
 import matplotlib.pyplot as plt
 from analysis import plot_style
-from analysis.plot_style import SAVE_DPI
+from analysis.plot_style import (
+    GREY, METHOD_COLORS, SAVE_DPI, WIDTH_2COL, bootstrap_box, panel_label)
 from sklearn.metrics import roc_curve, auc
 import pickle
 import numpy as np
@@ -28,6 +29,8 @@ from utils.gcv_common import (  # noqa: E402
     load_skempi_train_uniprots, skempi_test_class)
 from utils.identifiers import bare_accession, pair_id, split_legacy_pair  # noqa: E402
 
+
+plot_style.apply()   # shared rcParams + Agg backend
 
 WORKING_DIR = str(GCV_RESULTS_DIR)
 # Canonical CV artifacts, in-repo (datasets/cv_reference/).  These were
@@ -457,9 +460,26 @@ SAVE_PLOTS = True
 SAVE_DIR = "roc_plots_with_variance"
 
 FOR_SLIDES = False
-TITLE_FONTSIZE  = 20 if FOR_SLIDES else 14
-FONTSIZE_LEGEND = 11 if FOR_SLIDES else 9
-FONTSIZE_AXIS   = 16 if FOR_SLIDES else 12
+# Article scale. These figures used to be drawn 18 inches wide and then shrunk
+# to the 183 mm column, a 2.5x reduction that took the 9 pt legend down to
+# 3.6 pt on the page -- which is what the editor flagged. They are now drawn at
+# the size they print at, so these are the sizes a reader sees: the journal
+# floor is 5 pt and its ceiling 7 pt, with 8 pt bold allowed for panel letters.
+TITLE_FONTSIZE  = 20 if FOR_SLIDES else 7
+FONTSIZE_LEGEND = 11 if FOR_SLIDES else 5.5
+FONTSIZE_AXIS   = 16 if FOR_SLIDES else 7
+
+# Three panels across the full 183 mm column, with room below each for up to
+# 12 legend rows at 5.5 pt (row 41 moved the legends out of the plots). Still
+# well inside the 170 mm page maximum.
+FIGSIZE_3PANEL = (WIDTH_2COL, WIDTH_2COL / 3.0 * 0.92 + 1.45)
+
+#: ROC and PR panels are drawn square -- both axes are rates on [0, 1], so a
+#: wider-than-tall box tilts the chance diagonal off 45 degrees and stretches
+#: the curves horizontally. The axes carry set_aspect('equal'), which pins the
+#: shape; this height is chosen so the square box fills the width rather than
+#: leaving gaps between the panels.
+FIGSIZE_3PANEL_SQUARE = (WIDTH_2COL, WIDTH_2COL / 3.0 * 0.92 + 1.45 + 0.60)
 
 # ── Toggle these to switch modes ─────────────────────────────────────────────
 ABLATION = False   # True = ablation plots, False = method comparison plots
@@ -506,37 +526,31 @@ ABLATION_DISPLAY_NAMES = {
 PRIOR_BEST_DISPLAY_NAME = 'Prior Best'
 INCLUDE_PRIOR_BEST = False
 
+# Accessible palette (analysis.plot_style.PALETTE and its checked extensions).
+# The previous map was matplotlib's tab10, which put 'No GAT' in red beside
+# 'WT Embedding' in green -- the red/green pair the journal asks authors to
+# avoid.
 ABLATION_COLORS = {
-    'MutPred-PPI':              '#1f77b4',  # blue — publication model, same as comparison plots
-    'Freeze Mut Processor':     '#4b83c5',
-    'Freeze GAT':               '#7fb0da',
-    'Freeze Both':              '#8c564b',
-    'No GAT':                   '#d62728',
-    'No Mutation Processor':    '#ff7f0e',
-    'WT Embedding':             '#2ca02c',
-    'No Pretrain':              '#7f7f7f',
-    'Prior Best':               '#aec7e8',  # light blue — distinguishable from MutPred-PPI
-    'Stability Pretrain (zero-shot)': '#9467bd',  # purple — not a fine-tuning arm
+    'MutPred-PPI':              '#d7191c',  # red — the published model, same as every other figure
+    'Freeze Mut Processor':     '#0059a0',
+    'Freeze GAT':               '#3d9ad1',
+    'Freeze Both':              '#785ef0',
+    'No GAT':                   '#d55e00',
+    'No Mutation Processor':    '#c77f00',
+    'WT Embedding':             '#009e73',
+    'No Pretrain':              '#949494',
+    'Prior Best':               '#525252',
+    'Stability Pretrain (zero-shot)': '#882255',
 }
 
 # Method name mapping (comparison mode) — only methods listed here are plotted
 
-colors = {
-    "MutPred-PPI":          "#1f77b4",  # blue — same as blind-test figure
-    "GATMutPPI":            "#1f77b4",  # legacy name, same color
-    "SWING (Test Pretrain)":"#d62728",
-    "SWING (Blind-Test)":   "#ff7f0e",
-    "eSIG-Net":             "#9467bd",
-    "MutPred2":             "#2ca02c",
-    "SAAMBE-3D":            "#8c564b",
-    "SAAMBE-3D DN":         "#c4956a",
-    "MutPPI":               "#17becf",
-    "MutPPI+":              "#bcbd22",
-    "MINT (seq diff)":      "#66c2a5",
-    "MINT (site diff)":     "#1b7837",
-    "PPLM (seq diff)":      "#4b5563",
-    "PPLM (site diff)":     "#762a83",
-}
+# The per-method colours now live in analysis.plot_style.METHOD_COLORS, which
+# the blind-test figure reads too, so the two figures can no longer drift
+# apart. The old map here was tab10-derived: MutPred-PPI blue, SWING (Test
+# Pretrain) red and MutPred2 green put a red and a green curve in the same
+# panel, which the journal asks authors to avoid.
+colors = dict(METHOD_COLORS)
 
 # Keyed on the SHORT dataset names (method_names._SHORT_DATASET_NAMES values).
 dataset_to_display_name = {
@@ -777,7 +791,7 @@ def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=Fal
     the legend reads `saambe_3d_sahni_fragoza` instead of `SAAMBE-3D` -- and
     the colour lookup is keyed on the DISPLAY name, so they all render grey.
     """
-    fig, axes = plt.subplots(1, 3, figsize=(18, 6), dpi=SAVE_DPI)
+    fig, axes = plt.subplots(1, 3, figsize=FIGSIZE_3PANEL_SQUARE)
 
     key1, key2 = ('recalls', 'precisions') if prc else ('fprs', 'tprs')
     auc_label  = 'AP' if prc else 'AUC'
@@ -834,25 +848,31 @@ def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=Fal
             mean_auc = np.mean(aucs)
             std_auc  = np.std(aucs, ddof=1)
 
+            # The two SWING variants share one colour, so the pretrained one
+            # is dash-dotted; every other multi-curve method stays solid.
+            pretrain = 'test pretrain' in display_name.lower()
             if is_baseline:
                 n_samples = class_results['ns'][0]
                 linestyle = ':' if 'mutpred2' in method_name.lower() else '--'
-                lw        = 2.5 if 'mutpred2' in method_name.lower() else 2
-                ax.plot(mean_x, mean_y, color=color, lw=lw, alpha=0.8, linestyle=linestyle)
+                lw        = 1.1 if 'mutpred2' in method_name.lower() else 0.9
+                ax.plot(mean_x, mean_y, color=color, lw=lw, alpha=0.9, linestyle=linestyle)
                 legend_items.append(
                     (mean_auc, display_name.replace('GATMutPPI', 'MutPred-PPI'),
                      color, None, n_samples, True)
                 )
             else:
-                ax.plot(mean_x, mean_y, color=color, lw=2, alpha=0.85)
-                ax.fill_between(mean_x, y_lower, y_upper, color=color, alpha=0.15)
+                ax.plot(mean_x, mean_y, color=color, lw=1.0, alpha=0.95,
+                        linestyle='-.' if pretrain else '-')
+                ax.fill_between(mean_x, y_lower, y_upper, color=color,
+                                alpha=0.18, linewidth=0)
                 legend_items.append(
                     (mean_auc, display_name.replace('GATMutPPI', 'MutPred-PPI'),
                      color, std_auc, n_curves, False)
                 )
 
         if not prc:
-            ax.plot([0, 1], [0, 1], 'k--', lw=1.5, alpha=0.5)
+            ax.plot([0, 1], [0, 1], color=GREY, linestyle='--', lw=0.6,
+                    alpha=0.9, zorder=0)
 
         legend_items.sort(reverse=True, key=lambda x: x[0])
 
@@ -862,12 +882,14 @@ def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=Fal
             if is_bl:
                 handles.append(plt.Line2D(
                     [0], [0], color=color,
-                    lw=2.5 if 'mutpred2' in name.lower() else 2,
+                    lw=1.1 if 'mutpred2' in name.lower() else 0.9,
                     linestyle=':' if 'mutpred2' in name.lower() else '--'
                 ))
                 labels.append(f'{name} ({auc_label}={mean_auc:.3f}, n={n})')
             else:
-                handles.append(plt.Line2D([0], [0], color=color, lw=2))
+                handles.append(plt.Line2D(
+                    [0], [0], color=color, lw=1.0,
+                    linestyle='-.' if 'test pretrain' in name.lower() else '-'))
                 labels.append(f'{name} ({auc_label}={mean_auc:.3f}±{std_auc:.3f})')
 
         _FP = ('mutpred2', 'saambe', 'mutppi')
@@ -880,20 +902,40 @@ def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=Fal
 
         class_num_to_word = ['One', 'Two', 'Three']
         ax.set_xlim([0, 1])
-        ax.set_ylim([0, 1.05])
+        ax.set_ylim([0, 1.02])
+        # Both axes are rates on [0, 1]: a square box keeps the chance
+        # diagonal at 45 degrees and stops the curves being stretched
+        # horizontally by whatever height the legend block leaves over.
+        ax.set_aspect('equal', adjustable='box')
+        ax.set_xticks([0, 0.25, 0.5, 0.75, 1.0])
+        ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
         ax.set_xlabel(xlabel, fontsize=FONTSIZE_AXIS)
         ax.set_ylabel(ylabel if class_idx == 0 else '', fontsize=FONTSIZE_AXIS)
         ax.set_title(
             f'Class {class_num_to_word[class_num-1]} (n={int(mean_n)}±{int(std_n)})',
             fontsize=TITLE_FONTSIZE
         )
-        ax.grid(True, alpha=0.3)
-        ax.legend(handles, labels, loc=legend_loc, fontsize=FONTSIZE_LEGEND)
+        # Background gridlines are on the journal's list of things to avoid.
+        ax.grid(False)
+        panel_label(ax, 'abc'[class_idx])
+        # Editorial row 41: "placing the legends of these panels outside the
+        # plots, for example above or below them". Raising the type to 5.5 pt
+        # without moving the legend put a 12-entry block on top of the curves,
+        # which is worse than the problem it fixed. Each legend now sits below
+        # its OWN panel, so it still carries that panel's AUC ranking -- a
+        # single legend under the whole figure could not.
+        leg = ax.legend(handles, labels, loc='upper center',
+                        bbox_to_anchor=(0.5, -0.18),
+                        fontsize=FONTSIZE_LEGEND, frameon=False,
+                        handlelength=1.6, handletextpad=0.4,
+                        labelspacing=0.22, borderaxespad=0.0)
 
-    plt.tight_layout()
+    plt.tight_layout(pad=0.4, w_pad=0.8)
     if save_path:
-        plt.savefig(save_path, dpi=SAVE_DPI, bbox_inches='tight')
-        print(f"Saved: {save_path}")
+        # Vector PDF is the figure of record; a PNG is written beside it so
+        # figures/ symlinks and the reproduce-all notebook keep working.
+        out = plot_style.save(fig, save_path)
+        print(f"Saved: {out}")
     plt.show()
     return fig
 
@@ -907,7 +949,7 @@ def plot_auc_boxplots(results_dict, dataset_name, save_path=None, prc=False,
 
     class_num_to_word = ['One', 'Two', 'Three']
 
-    fig, axes = plt.subplots(1, 3, figsize=(18, 6), dpi=SAVE_DPI)
+    fig, axes = plt.subplots(1, 3, figsize=FIGSIZE_3PANEL)
 
     for class_idx, class_num in enumerate([1, 2, 3]):
         ax = axes[class_idx]
@@ -1000,7 +1042,7 @@ def plot_auc_boxplots(results_dict, dataset_name, save_path=None, prc=False,
             f'Class {class_num_to_word[class_num - 1]} (n={int(mean_n)}±{int(std_n)})',
             fontsize=TITLE_FONTSIZE,
         )
-        ax.grid(True, axis='x', alpha=0.3)
+        ax.grid(False)
         ax.axvline(x=0.5, color='k', linestyle='--', lw=1.2, alpha=0.4)
 
     plt.suptitle(
@@ -1011,8 +1053,8 @@ def plot_auc_boxplots(results_dict, dataset_name, save_path=None, prc=False,
     plt.tight_layout()
 
     if save_path:
-        plt.savefig(save_path, dpi=SAVE_DPI, bbox_inches='tight')
-        print(f"Saved: {save_path}")
+        out = plot_style.save(fig, save_path)
+        print(f"Saved: {out}")
     plt.show()
     return fig
 
@@ -1045,7 +1087,9 @@ def plot_ablation_bars(results_dict, dataset_name, save_path=None, prc=False):
     ordered_colors  = [ABLATION_COLORS.get(dn, '#808080') for dn in ordered_display]
 
     x_pos = np.arange(len(ordered_methods))
-    fig, axes = plt.subplots(1, 3, figsize=(18, 6), dpi=SAVE_DPI)
+    # Taller than FIGSIZE_3PANEL: the arm names run to 30 characters and are
+    # set at 45 degrees, so they need roughly as much height as the axes do.
+    fig, axes = plt.subplots(1, 3, figsize=(WIDTH_2COL, WIDTH_2COL / 3.0 * 1.55))
 
     class_word = {1: 'One', 2: 'Two', 3: 'Three'}
 
@@ -1064,18 +1108,25 @@ def plot_ablation_bars(results_dict, dataset_name, save_path=None, prc=False):
             mean_auc = float(np.mean(aucs))
             sem_auc  = float(np.std(aucs, ddof=1) / np.sqrt(N_SEM_DIVISOR))
             is_main  = (display_name == 'MutPred-PPI')
-            ax.bar(xi, mean_auc, width=0.6,
-                   color=color,
-                   edgecolor='black' if is_main else color,
-                   linewidth=1.5 if is_main else 0.5,
-                   alpha=0.9 if is_main else 0.75,
-                   zorder=3)
-            ax.errorbar(xi, mean_auc, yerr=sem_auc,
-                        fmt='none', color='black', capsize=4,
-                        linewidth=1.5, zorder=4)
-            # Value label above error bar
-            ax.text(xi, mean_auc + sem_auc + 0.005, f'{mean_auc:.3f}',
-                    ha='center', va='bottom', fontsize=7.5,
+            # A box over the per-iteration AUCs, not a bar at their mean with a
+            # standard-error whisker: the journal does not accept the latter,
+            # which must either show the individual observations or become a
+            # box or dot plot. Same box grammar as the enrichment panels --
+            # 16th-84th percentile box, median line, 2.5th/97.5th whiskers --
+            # so one sentence in the Methods covers every box in the paper.
+            #
+            # The printed value stays the MEAN, which is the number the
+            # submitted figure reported; the line across the box is the median.
+            # They are close but not identical, and the caption says which is
+            # which rather than restating a published value as something else.
+            bootstrap_box(ax, xi, aucs, color, width=0.6,
+                          alpha=1.0 if is_main else 0.9)
+            whisker_hi = float(np.percentile(aucs, plot_style.BOX_WHISKER_PCT[1]))
+            # Rotated: nine arms across a 61 mm panel leave about 6 mm per
+            # arm, which a horizontal '0.848' overruns into its neighbour.
+            ax.text(xi, max(whisker_hi, mean_auc + sem_auc) + 0.006,
+                    f'{mean_auc:.3f}',
+                    ha='center', va='bottom', fontsize=5, rotation=90,
                     fontweight='bold' if is_main else 'normal', color='black')
 
         # Sample size from MutPred-PPI (most complete)
@@ -1089,19 +1140,21 @@ def plot_ablation_bars(results_dict, dataset_name, save_path=None, prc=False):
         ax.set_xticks(x_pos)
         ax.set_xticklabels(ordered_display, rotation=45, ha='right',
                            fontsize=FONTSIZE_LEGEND)
-        ax.set_ylim([0.5, 1.02])  # extra headroom for value labels above error bars
+        ax.set_ylim([0.5, 1.05])  # headroom for the rotated value labels
         ax.set_ylabel(auc_label if class_idx == 0 else '', fontsize=FONTSIZE_AXIS)
-        ax.axhline(y=0.5, color='k', linestyle='--', lw=1.2, alpha=0.4)
-        ax.grid(True, axis='y', alpha=0.3)
+        ax.axhline(y=0.5, color=GREY, linestyle='--', lw=0.6, alpha=0.9,
+                   zorder=0)
+        ax.grid(False)
+        panel_label(ax, 'abc'[class_idx])
         ax.set_xlim(-0.6, len(ordered_methods) - 0.4)
 
-    plt.tight_layout()
+    plt.tight_layout(pad=0.4, w_pad=0.8)
 
     if save_path:
         # Always save with 'ablation_bar' prefix regardless of BOXPLOT flag
         bar_path = save_path.replace('ablation_boxplot_', 'ablation_bar_')
-        plt.savefig(bar_path, dpi=SAVE_DPI, bbox_inches='tight')
-        print(f"Saved: {bar_path}")
+        out = plot_style.save(fig, bar_path)
+        print(f"Saved: {out}")
     plt.show()
     return fig
 
