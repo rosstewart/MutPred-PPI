@@ -146,6 +146,8 @@ MIT, see [LICENSE](LICENSE). AlphaFold 3 predictions are subject to the
 
 ## Citation
 
+The licence places no condition on citation, but if this software contributes to work you publish or present, we ask that you cite:
+
 ```bibtex
 @inproceedings{stewart2026mutpred-ppi,
   title={Predicting interaction-specific protein--protein interaction perturbations by missense variants with MutPred-PPI},

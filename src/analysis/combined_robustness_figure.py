@@ -147,7 +147,7 @@ def main(argv=None):
     # Rows a-c share the same axes and the same column headings, so only the
     # first row is titled and only the last of the three carries the x-axis
     # label. Repeating them cost height that came straight out of the panels.
-    for r in (1, 2):
+    for r in (0, 1, 2):
         for ax in axes[r]:
             ax.set_title("")
     for r in (0, 1):

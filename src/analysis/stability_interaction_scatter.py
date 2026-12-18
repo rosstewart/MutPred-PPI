@@ -73,6 +73,36 @@ _DB   = VARIANT_DBS_DIR
 _STAB = VARIANT_DBS_STABILITY_DIR
 _OUT  = STABILITY_INTERACTION_DIR
 
+# Source Data export. Off unless a caller sets SOURCE_DATA_DIR; when set, the
+# density panel also writes the per-variant values it draws. No identifier is
+# written, only the two plotted quantities, so no restricted variant list is
+# disclosed. Nothing here changes a plotted value.
+SOURCE_DATA_DIR = None
+
+
+#: Below this many characters a trailing word is not worth its own line.
+#: Keeps "ClinVar VUS", "ClinVar AR" and "HGMD AD" on one line while
+#: "ClinVar pathogenic" and "ClinVar benign" are split.
+_WRAP_MIN_WORD = 4
+
+
+def _wrap_panel_label(label: str) -> str:
+    """One word per line, with a trailing "(>=8)" kept on the word before it.
+
+    The density panels are about 42 mm wide, so "ClinVar pathogenic" set on one
+    line reaches across a third of the panel. A recurrence or allele-frequency
+    parenthetical is not a word and stays where it is, and a short last word
+    such as VUS, AR or AD is left where it is too: breaking it out would cost
+    a line and save almost no width.
+    """
+    import re as _re
+    m = _re.match(r"^(.*?)(\s*\([^)]*\))?$", label)
+    core, paren = m.group(1), m.group(2) or ""
+    parts = core.split()
+    if len(parts) < 2 or len(parts[-1]) < _WRAP_MIN_WORD:
+        return core + paren
+    return "\n".join(parts[:-1] + [parts[-1] + paren])
+
 # Strata that exist only when the licensed COSMIC/HGMD annotations are present.
 _RESTRICTED_DBS = {"cosmic", "hgmd"}
 
@@ -123,7 +153,7 @@ KDE_PANELS = [
     ("ClinVar VUS",          "clinvar", "vus"),
     ("HGMD",                 "hgmd",    "hgmd"),
     ("gnomAD",               "gnomad",  "gnomad"),
-    ("COSMIC recurrent (\u226532)", "cosmic", "cosmic_32+"),
+    ("COSMIC (\u226532)",    "cosmic",  "cosmic_32+"),
     ("Oncogene (\u22658)",   "cosmic",  "cosmic_onco_8+"),
     ("TSG (\u22658)",        "cosmic",  "cosmic_tsg_8+"),
     ("ClinVar AR",           "clinvar", "ar_pathogenic"),
@@ -578,6 +608,7 @@ def draw_kde_grid(fig, gs, panels, max_n: int = 20000):
     XX, YY = np.meshgrid(xgrid, ygrid)
     positions = np.vstack([XX.ravel(), YY.ravel()])
 
+    _sd_points, _sd_medians = [], []
     axes = []
     base = None
     for i, p in enumerate(panels):
@@ -613,14 +644,23 @@ def draw_kde_grid(fig, gs, panels, max_n: int = 20000):
 
         ax.set_xlim(xlim)
         ax.set_ylim(ylim)
-        # Title inside the panel, so panels can sit flush. Name and n only:
+        # Label inside the panel, bottom right, so panels can sit flush and the
+        # label falls where the density is lowest. Name and n only:
         # at the printed panel width (about 42 mm) a per-panel legend sat on
         # the very dashed lines it described and over the tick labels. The
         # line styles are named once in a shared legend under the grid, and
         # each median is already shown by where its line falls.
-        ax.text(0.03, 0.97, f"{p['label']}\n(n={len(df):,})",
+        if SOURCE_DATA_DIR:
+            _sd_points.extend({"sample": p["label"], "mean_ddg": float(_a),
+                               "max_disruption_score": float(_b)}
+                              for _a, _b in zip(x, y))
+            _sd_medians.append({"sample": p["label"], "n_variants": len(df),
+                                "n_drawn": int(n),
+                                "median_mean_ddg": float(med_ddg),
+                                "median_max_disruption_score": float(med_score)})
+        ax.text(0.97, 0.03, f"{_wrap_panel_label(p['label'])}\n(n={len(df):,})",
                 transform=ax.transAxes,
-                fontsize=5, va="top", ha="left", fontweight="bold", color="black",
+                fontsize=5, va="bottom", ha="right", fontweight="bold", color="black",
                 bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.8))
 
         # Only the outer edges of the whole grid are labelled.
@@ -637,6 +677,20 @@ def draw_kde_grid(fig, gs, panels, max_n: int = 20000):
             ticks = [t for t in ax.get_yticks() if ylim[0] <= t <= ylim[1]]
             ax.set_yticks(ticks)
             ax.set_yticklabels([""] + [f"{t:g}" for t in ticks[1:]])
+
+    if SOURCE_DATA_DIR and _sd_points:
+        import csv as _csv, gzip as _gzip
+        _sd = Path(SOURCE_DATA_DIR); _sd.mkdir(parents=True, exist_ok=True)
+        _f = _sd / "density panel values.csv.gz"
+        with _gzip.open(_f, "wt", newline="") as _fh:
+            _w = _csv.DictWriter(_fh, fieldnames=list(_sd_points[0]))
+            _w.writeheader(); _w.writerows(_sd_points)
+        print(f"Source Data: {_f} ({len(_sd_points)} rows)")
+        _g = _sd / "density panel medians.csv"
+        with open(_g, "w", newline="") as _fh:
+            _w = _csv.DictWriter(_fh, fieldnames=list(_sd_medians[0]))
+            _w.writeheader(); _w.writerows(_sd_medians)
+        print(f"Source Data: {_g} ({len(_sd_medians)} rows)")
     return axes, nrows, ncols
 
 

@@ -1,4 +1,4 @@
-MutPred-PPI License
+MutPred-PPI
 Copyright (c) 2025 Ross Stewart
 
 MIT License
@@ -20,13 +20,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-ATTRIBUTION REQUIREMENT:
-Any publication or presentation of results obtained using this Software must cite:
-"Predicting interaction-specific protein–protein interaction perturbations by 
-missense variants with MutPred-PPI" by Ross Stewart et al.
 
 ---
 

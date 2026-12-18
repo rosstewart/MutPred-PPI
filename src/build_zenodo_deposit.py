@@ -129,6 +129,14 @@ def bundles() -> list[dict]:
         + [DATASETS_DIR / "variant_dbs" / f"{db}_interaction_loss_wt_and_vt.fasta.gz"
            for db in OPEN_DBS]
         + [DATASETS_DIR / "variant_dbs" / "aliases.csv"]
+        # Per-figure reconstruction tables, so a reader can rebuild each
+        # figure's curves and values without models, splits or a GPU. The
+        # VarChAMP-derived tables (every `blind_test_*` file, and the
+        # `*_varchamp_all` cross-validation tables) carry the IGVF
+        # measurements themselves and are dropped by `_filtered`, so the
+        # blind-test figures are covered by this paper's Source Data
+        # instead of by the deposit.
+        + [DATASETS_DIR / "reconstruction_tables"]
     )
 
     # Prediction TSVs are staged into results/variant_dbs_all_data/ under the
@@ -302,7 +310,7 @@ def _readme(specs, struct_files) -> str:
         "MutPred-PPI data deposit",
         "========================",
         "",
-        "Code:  https://github.com/rosstewart/mutpred-ppi",
+        "Code:  https://github.com/rosstewart/MutPred-PPI",
         "Paper: https://doi.org/10.64898/2025.12.20.695738",
         "",
         "Install",
@@ -310,8 +318,8 @@ def _readme(specs, struct_files) -> str:
         "Every archive is rooted at the repository, so unpack them from the",
         "repository root and each file lands where the code expects it.",
         "",
-        "  git clone https://github.com/rosstewart/mutpred-ppi.git",
-        "  cd mutpred-ppi",
+        "  git clone https://github.com/rosstewart/MutPred-PPI.git",
+        "  cd MutPred-PPI",
         "",
     ]
     for b in specs:
@@ -339,8 +347,12 @@ def _readme(specs, struct_files) -> str:
         "  COSMIC and HGMD derived data require a licence. Regenerate with",
         "  src/data_processing/variant_databases/map_cosmic.py and map_hgmd.py.",
         "",
-        "  VarChAMP measurements were unpublished at the time of writing and",
-        "  will be cross-linked from data.igvf.org on release.",
+        "  VarChAMP measurements are distributed by the IGVF consortium, not",
+        "  here: see accession IGVFDS6111LPVV on the IGVF data portal",
+        "  (data.igvf.org). Everything derived from them is therefore left out,",
+        "  including the blind-test and *_varchamp_all reconstruction tables.",
+        "  The values behind the figures that use them are given instead as",
+        "  Source Data with the paper, with identifiers anonymized.",
         "",
         f"  {76023:,} of the {100739:,} structures in manifest.csv come from ProtVar",
         "  (EMBL-EBI) and are not ours to redistribute; the `provenance` column",

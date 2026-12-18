@@ -196,7 +196,8 @@ def plot_comparison(methods_data, save_name="roc_varchamp_blind_test.png"):
         ax.set_xlabel("False Positive Rate", fontsize=FONTSIZE_AXIS)
         if class_idx == 0:
             ax.set_ylabel("True Positive Rate", fontsize=FONTSIZE_AXIS)
-        ax.set_title(class_labels[class_idx], fontsize=FONTSIZE_TITLE)
+        # Editorial row: figure files must not carry panel titles. The test
+        # class and sample size are stated in the legend instead.
         # Background gridlines are on the journal's list of things to avoid.
         ax.grid(False)
         panel_label(ax, "abc"[class_idx])
@@ -275,7 +276,8 @@ def plot_training_set_comparison(methods_data, save_name="roc_varchamp_blind_tes
         ax.set_xlabel("False Positive Rate", fontsize=FONTSIZE_AXIS)
         if class_idx == 0:
             ax.set_ylabel("True Positive Rate", fontsize=FONTSIZE_AXIS)
-        ax.set_title(class_labels[class_idx], fontsize=FONTSIZE_TITLE)
+        # Editorial row: figure files must not carry panel titles. The test
+        # class and sample size are stated in the legend instead.
         # Background gridlines are on the journal's list of things to avoid.
         ax.grid(False)
         panel_label(ax, "abc"[class_idx])

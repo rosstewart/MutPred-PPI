@@ -781,6 +781,28 @@ def load_baseline_predictions(dataset, prc=False):
 
 
 # %% Plotting functions
+# Source Data export. Off unless a caller sets SOURCE_DATA_DIR; when set, each
+# ROC/ablation figure also writes the numbers it plots, so the journal's Source
+# Data files are the drawn arrays themselves rather than a reimplementation.
+# Nothing here touches a plotted value.
+SOURCE_DATA_DIR = None
+
+
+def _write_source_data(save_path, suffix, rows):
+    """Write one Source Data table beside the figure, in SOURCE_DATA_DIR."""
+    if not (SOURCE_DATA_DIR and rows and save_path):
+        return
+    import csv
+    os.makedirs(SOURCE_DATA_DIR, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(save_path))[0]
+    out = os.path.join(SOURCE_DATA_DIR, f'{stem} - {suffix}.csv')
+    with open(out, 'w', newline='') as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    print(f"Source Data: {out} ({len(rows)} rows)")
+
+
 def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=False,
                               ablation=False, name_map=None):
     """Plot mean ROC or PR curves with 95% CI shading.
@@ -803,6 +825,7 @@ def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=Fal
         name_map = ABLATION_DISPLAY_NAMES if ablation else METHOD_DISPLAY_NAMES
     color_map = ABLATION_COLORS        if ablation else colors
 
+    _sd_curves, _sd_summary = [], []
     for class_idx, class_num in enumerate([1, 2, 3]):
         ax = axes[class_idx]
         class_key = f'class_{class_num}'
@@ -847,6 +870,22 @@ def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=Fal
             aucs     = np.array(class_results['aucs'])
             mean_auc = np.mean(aucs)
             std_auc  = np.std(aucs, ddof=1)
+
+            if SOURCE_DATA_DIR and not prc:
+                _name = display_name.replace('GATMutPPI', 'MutPred-PPI')
+                _ns = class_results.get('ns', [])
+                _sd_summary.append({
+                    'method': _name, 'test_class': class_num,
+                    'n': int(np.mean(_ns)) if len(_ns) else '',
+                    'mean_AUC': float(mean_auc),
+                    'sd_AUC_across_replicates': float(std_auc),
+                    'n_replicates': int(len(aucs))})
+                for _x, _y, _e in zip(mean_x, mean_y, sem_y):
+                    _sd_curves.append({
+                        'method': _name, 'test_class': class_num,
+                        'false_positive_rate': float(_x),
+                        'mean_true_positive_rate': float(_y),
+                        'sem_true_positive_rate': float(_e)})
 
             # The two SWING variants share one colour, so the pretrained one
             # is dash-dotted; every other multi-curve method stays solid.
@@ -911,10 +950,8 @@ def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=Fal
         ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
         ax.set_xlabel(xlabel, fontsize=FONTSIZE_AXIS)
         ax.set_ylabel(ylabel if class_idx == 0 else '', fontsize=FONTSIZE_AXIS)
-        ax.set_title(
-            f'Class {class_num_to_word[class_num-1]} (n={int(mean_n)}±{int(std_n)})',
-            fontsize=TITLE_FONTSIZE
-        )
+        # Editorial row: figure files must not carry panel titles. The test
+        # class and sample size are stated in the legend instead.
         # Background gridlines are on the journal's list of things to avoid.
         ax.grid(False)
         panel_label(ax, 'abc'[class_idx])
@@ -936,6 +973,8 @@ def plot_roc_with_confidence(results_dict, dataset_name, save_path=None, prc=Fal
         # figures/ symlinks and the reproduce-all notebook keep working.
         out = plot_style.save(fig, save_path)
         print(f"Saved: {out}")
+        _write_source_data(save_path, 'ROC curves', _sd_curves)
+        _write_source_data(save_path, 'AUC summary', _sd_summary)
     plt.show()
     return fig
 
@@ -1038,10 +1077,8 @@ def plot_auc_boxplots(results_dict, dataset_name, save_path=None, prc=False,
         else:
             mean_n = std_n = 0
 
-        ax.set_title(
-            f'Class {class_num_to_word[class_num - 1]} (n={int(mean_n)}±{int(std_n)})',
-            fontsize=TITLE_FONTSIZE,
-        )
+        # Editorial row: figure files must not carry panel titles. The test
+        # class and sample size are stated in the legend instead.
         ax.grid(False)
         ax.axvline(x=0.5, color='k', linestyle='--', lw=1.2, alpha=0.4)
 
@@ -1086,6 +1123,7 @@ def plot_ablation_bars(results_dict, dataset_name, save_path=None, prc=False):
     ordered_display = [ABLATION_DISPLAY_NAMES.get(m, m) for m in ordered_methods]
     ordered_colors  = [ABLATION_COLORS.get(dn, '#808080') for dn in ordered_display]
 
+    _sd_box, _sd_points = [], []
     x_pos = np.arange(len(ordered_methods))
     # Taller than FIGSIZE_3PANEL: the arm names run to 30 characters and are
     # set at 45 degrees, so they need roughly as much height as the axes do.
@@ -1122,6 +1160,24 @@ def plot_ablation_bars(results_dict, dataset_name, save_path=None, prc=False):
             bootstrap_box(ax, xi, aucs, color, width=0.6,
                           alpha=1.0 if is_main else 0.9)
             whisker_hi = float(np.percentile(aucs, plot_style.BOX_WHISKER_PCT[1]))
+            if SOURCE_DATA_DIR:
+                _ns = r.get('ns', [])
+                _p16, _p84 = (float(v) for v in np.percentile(aucs, [16, 84]))
+                _lo, _hi = (float(v) for v in
+                            np.percentile(aucs, plot_style.BOX_WHISKER_PCT))
+                _sd_box.append({
+                    'arm': display_name, 'test_class': class_num,
+                    'n': int(np.mean(_ns)) if len(_ns) else '',
+                    'mean_AUC_printed': mean_auc,
+                    'median_AUC': float(np.median(aucs)),
+                    'pct16': _p16, 'pct84': _p84,
+                    'pct2.5': _lo, 'pct97.5': _hi,
+                    'n_replicates': int(len(aucs))})
+                for _i, _a in enumerate(aucs):
+                    _sd_points.append({'arm': display_name,
+                                       'test_class': class_num,
+                                       'replicate': _i + 1,
+                                       'AUC': float(_a)})
             # Rotated: nine arms across a 61 mm panel leave about 6 mm per
             # arm, which a horizontal '0.848' overruns into its neighbour.
             ax.text(xi, max(whisker_hi, mean_auc + sem_auc) + 0.006,
@@ -1133,10 +1189,8 @@ def plot_ablation_bars(results_dict, dataset_name, save_path=None, prc=False):
         ref_ns = (results_dict.get(main_method or ordered_methods[0], {})
                   .get(class_key, {}).get('ns', []))
         n_label = f'n={int(np.mean(ref_ns))}' if ref_ns else ''
-        ax.set_title(
-            f'Class {class_word[class_num]} ({n_label})',
-            fontsize=TITLE_FONTSIZE,
-        )
+        # Editorial row: figure files must not carry panel titles. The test
+        # class and sample size are stated in the legend instead.
         ax.set_xticks(x_pos)
         ax.set_xticklabels(ordered_display, rotation=45, ha='right',
                            fontsize=FONTSIZE_LEGEND)
@@ -1155,6 +1209,8 @@ def plot_ablation_bars(results_dict, dataset_name, save_path=None, prc=False):
         bar_path = save_path.replace('ablation_boxplot_', 'ablation_bar_')
         out = plot_style.save(fig, bar_path)
         print(f"Saved: {out}")
+        _write_source_data(bar_path, 'AUC box statistics', _sd_box)
+        _write_source_data(bar_path, 'AUC per replicate', _sd_points)
     plt.show()
     return fig
 

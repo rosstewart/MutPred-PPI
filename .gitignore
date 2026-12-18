@@ -59,3 +59,12 @@ docs/ZENODO_MANIFEST.md
 docs/METHOD_PROVENANCE.md
 docs/FIGURE_INVENTORY.md
 zenodo/
+
+# ── Internal experiments (NOT production; see results_internal/) ──────────────
+# Added 2026-09-24. These support internal screening of node-feature, GAT-depth,
+# loss-objective and compatibility-head arms. They compute a partner-ranking
+# ("edgetic") metric the published pipeline does not use, and write only under
+# results_internal/. Nothing here is part of the published method or figures.
+src/evaluation/edgetic_metric.py
+src/evaluation/report_arms.py
+results_internal/

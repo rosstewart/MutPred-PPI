@@ -197,7 +197,11 @@ def plot_on_axes(axes, cat_pts, rsa_pts, compact=False):
         ax.set_aspect("equal")
         ax.set_xlabel("Observed fraction disrupted", fontsize=7)
         ax.set_ylabel("Predicted fraction disrupted", fontsize=7)
-        ax.set_title(title, fontsize=7)
+        # Editorial row: figure files must not carry panel titles. In the
+        # manuscript figure (compact) the legend names the two panels; the
+        # standalone diagnostic plot keeps its titles.
+        if not compact:
+            ax.set_title(title, fontsize=7)
         ax.grid(False)
         if not compact:
             ax.legend(loc="upper left", fontsize=5.5, frameon=False)

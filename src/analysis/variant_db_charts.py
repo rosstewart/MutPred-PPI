@@ -562,7 +562,12 @@ def plot_enrichment_bootstrap(bootstrap_densities, sample_ns, output_dir,
         ax.set_xticks(shared_meta["x_ticks"])
         ax.set_xticklabels(shared_meta["x_labels"], rotation=45, ha="right",
                            fontsize=5)
-        ax.set_ylim([-1, 1.05])
+        # Headroom above +1: the tallest significance mark sits at the 97.5th
+        # percentile plus 0.03 (COSMIC >=256 edgetic, y = 0.913) and a 7 pt
+        # asterisk drawn from that baseline reached the seam, where
+        # panel_divider draws its rule. -1 is the theoretical floor of E and
+        # the lowest mark is -0.792, so only the top needs the room.
+        ax.set_ylim([-1, 1.15])
         ax.set_xlim(-1.5, shared_meta["final_x"] - 2 + 1.5)
         ax.tick_params(axis="y", labelsize=6)
         # Background gridlines are on the journal's list of things to avoid.
